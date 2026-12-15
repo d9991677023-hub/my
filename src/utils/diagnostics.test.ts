@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { detectDisplayMode, formatBytes } from './diagnostics';
+import {
+  checkNetworkReachability,
+  detectDisplayMode,
+  formatBytes,
+} from './diagnostics';
 
 describe('formatBytes', () => {
   it('formats null and negative values as dash', () => {
@@ -33,5 +37,52 @@ describe('detectDisplayMode', () => {
       vi.fn().mockReturnValue({ matches: true } as MediaQueryList),
     );
     expect(detectDisplayMode()).toBe('standalone');
+  });
+});
+
+describe('checkNetworkReachability', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('returns true when HEAD ./manifest.webmanifest succeeds', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true } as Response);
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(checkNetworkReachability(2000)).resolves.toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith('./manifest.webmanifest', {
+      method: 'HEAD',
+      cache: 'no-store',
+      signal: expect.any(AbortSignal),
+    });
+  });
+
+  it('returns false when response is not ok or fetch rejects', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: false, status: 503 } as Response),
+    );
+    await expect(checkNetworkReachability(2000)).resolves.toBe(false);
+
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Offline')));
+    await expect(checkNetworkReachability(2000)).resolves.toBe(false);
+  });
+
+  it('aborts request and returns false on timeout', async () => {
+    vi.useFakeTimers();
+
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'));
+        });
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const promise = checkNetworkReachability(2000);
+    await vi.advanceTimersByTimeAsync(2000);
+    await expect(promise).resolves.toBe(false);
   });
 });

@@ -78,6 +78,32 @@ export async function getServiceWorkerStatus(): Promise<ServiceWorkerDiagnostics
   }
 }
 
+export async function checkNetworkReachability(
+  timeoutMs = 2000,
+): Promise<boolean> {
+  if (typeof fetch !== 'function') {
+    return typeof navigator !== 'undefined' ? navigator.onLine : true;
+  }
+
+  const controller = new AbortController();
+  const timeoutId = globalThis.setTimeout(() => {
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    const response = await fetch('./manifest.webmanifest', {
+      method: 'HEAD',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    return response.ok;
+  } catch {
+    return false;
+  } finally {
+    globalThis.clearTimeout(timeoutId);
+  }
+}
+
 export async function requestAndReadStorage(): Promise<StorageDiagnostics> {
   if (typeof navigator === 'undefined' || !navigator.storage) {
     return {

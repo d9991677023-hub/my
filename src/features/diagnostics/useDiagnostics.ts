@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   DisplayMode,
   ServiceWorkerDiagnostics,
@@ -6,6 +6,7 @@ import type {
   UpdateCheckState,
 } from '../../types/diagnostics';
 import {
+  checkNetworkReachability,
   detectDisplayMode,
   getServiceWorkerStatus,
   requestAndReadStorage,
@@ -31,22 +32,62 @@ export function useDiagnostics() {
     message: null,
   });
 
+  const connectivitySeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const verifyConnectivity = useCallback(async () => {
+    const seq = ++connectivitySeqRef.current;
+    const reachable = await checkNetworkReachability(2000);
+    if (mountedRef.current && seq === connectivitySeqRef.current) {
+      setIsOnline(reachable);
+    }
+    return reachable;
+  }, []);
+
   const refreshServiceWorker = useCallback(async () => {
     const info = await getServiceWorkerStatus();
-    setSwInfo(info);
+    if (mountedRef.current) {
+      setSwInfo(info);
+    }
   }, []);
 
   const refreshStorage = useCallback(async () => {
     const nextStorage = await requestAndReadStorage();
-    setStorage(nextStorage);
+    if (mountedRef.current) {
+      setStorage(nextStorage);
+    }
   }, []);
 
   useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
+    void verifyConnectivity();
+
+    const handleOnline = () => {
+      void verifyConnectivity();
+    };
+    const handleOffline = () => {
+      connectivitySeqRef.current += 1;
+      setIsOnline(false);
+    };
+    const handleFocus = () => {
+      void verifyConnectivity();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void verifyConnectivity();
+      }
+    };
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     const mediaQuery =
       typeof window.matchMedia === 'function'
@@ -65,6 +106,8 @@ export function useDiagnostics() {
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (mediaQuery) {
         if (typeof mediaQuery.removeEventListener === 'function') {
           mediaQuery.removeEventListener('change', handleDisplayChange);
@@ -73,7 +116,7 @@ export function useDiagnostics() {
         }
       }
     };
-  }, []);
+  }, [verifyConnectivity]);
 
   useEffect(() => {
     let active = true;
@@ -143,7 +186,7 @@ export function useDiagnostics() {
 
     try {
       if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
-        await refreshStorage();
+        await Promise.all([refreshStorage(), verifyConnectivity()]);
         setUpdateCheck({
           checking: false,
           message: 'Service Worker не поддерживается в этом браузере.',
@@ -153,7 +196,11 @@ export function useDiagnostics() {
 
       const registration = await navigator.serviceWorker.getRegistration();
       if (!registration) {
-        await Promise.all([refreshServiceWorker(), refreshStorage()]);
+        await Promise.all([
+          refreshServiceWorker(),
+          refreshStorage(),
+          verifyConnectivity(),
+        ]);
         setUpdateCheck({
           checking: false,
           message:
@@ -163,7 +210,11 @@ export function useDiagnostics() {
       }
 
       await registration.update();
-      await Promise.all([refreshServiceWorker(), refreshStorage()]);
+      await Promise.all([
+        refreshServiceWorker(),
+        refreshStorage(),
+        verifyConnectivity(),
+      ]);
 
       if (registration.installing || registration.waiting) {
         setUpdateCheck({
@@ -177,13 +228,17 @@ export function useDiagnostics() {
         });
       }
     } catch {
-      await Promise.all([refreshServiceWorker(), refreshStorage()]);
+      await Promise.all([
+        refreshServiceWorker(),
+        refreshStorage(),
+        verifyConnectivity(),
+      ]);
       setUpdateCheck({
         checking: false,
         message: 'Не удалось проверить обновление (нет сети или ошибка SW).',
       });
     }
-  }, [refreshServiceWorker, refreshStorage]);
+  }, [refreshServiceWorker, refreshStorage, verifyConnectivity]);
 
   return {
     displayMode,
@@ -192,5 +247,8 @@ export function useDiagnostics() {
     storage,
     updateCheck,
     checkForUpdates,
+    verifyConnectivity,
   };
 }
+
+export type DiagnosticsState = ReturnType<typeof useDiagnostics>;

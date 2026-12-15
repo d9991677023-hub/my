@@ -1,0 +1,37 @@
+export type NoteType = 'text' | 'photo' | 'voice';
+
+export interface Note {
+  id: string;
+  type: NoteType;
+  content: string;
+  tags: string[];
+  pinned: boolean;
+  createdAt: number;
+  updatedAt: number;
+  archived: boolean;
+}
+
+export interface Attachment {
+  id: string;
+  noteId: string;
+  mimeType: string;
+  blob: Blob;
+  thumbnailBlob: Blob | null;
+  size: number;
+  createdAt: number;
+}
+
+export interface CreateNoteInput {
+  id?: string;
+  type?: NoteType;
+  content: string;
+  tags?: string[];
+  pinned?: boolean;
+  createdAt?: number;
+  updatedAt?: number;
+  archived?: boolean;
+}
+
+export type UpdateNotePatch = Partial<
+  Pick<Note, 'content' | 'tags' | 'pinned' | 'archived' | 'type' | 'updatedAt'>
+>;
