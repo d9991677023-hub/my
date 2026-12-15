@@ -1,16 +1,22 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { clearAllData, getDatabaseStats } from '../../db/notesRepository';
 import type { StorageDiagnostics } from '../../types/diagnostics';
 import type { AutoTagRule } from '../../utils/autoTagger';
 import { formatBytes } from '../../utils/diagnostics';
-import { deliverGeneratedFile } from '../../utils/fileDelivery';
+import { deliverGeneratedFile, isAbortError } from '../../utils/fileDelivery';
 import { formatNoteDate } from '../../utils/formatDate';
 import { buildJsonBackup, importJsonBackup } from '../../utils/jsonBackup';
+import {
+  loadOcrModelCachedAt,
+  preloadOcrModel,
+  type OcrProgress,
+} from '../../utils/ocrService';
 import { buildExportZip } from '../../utils/zipExport';
 
 interface StorageBackupPanelProps {
   storage: StorageDiagnostics;
+  isOnline: boolean;
   autoTagRules: AutoTagRule[];
   lastBackupAt: number | null;
   onBackupCompleted: (timestamp: number) => void;
@@ -26,6 +32,7 @@ interface PendingGeneratedFile {
 
 export function StorageBackupPanel({
   storage,
+  isOnline,
   autoTagRules,
   lastBackupAt,
   onBackupCompleted,
@@ -33,8 +40,18 @@ export function StorageBackupPanel({
 }: StorageBackupPanelProps) {
   const stats = useLiveQuery(() => getDatabaseStats(), []);
 
-  const [busyAction, setBusyAction] = useState<'zip' | 'json' | 'import' | 'clear' | null>(null);
+  const [busyAction, setBusyAction] = useState<
+    'zip' | 'json' | 'import' | 'clear' | 'ocr' | null
+  >(null);
   const [progressPercent, setProgressPercent] = useState<number>(0);
+  const [ocrProgress, setOcrProgress] = useState<OcrProgress | null>(null);
+  const [ocrModelCachedAt, setOcrModelCachedAt] = useState<number | null>(() =>
+    loadOcrModelCachedAt(),
+  );
+  const [ocrMessage, setOcrMessage] = useState<{
+    tone: 'info' | 'error';
+    text: string;
+  } | null>(null);
   const [statusMessage, setStatusMessage] = useState<{
     tone: 'info' | 'error';
     text: string;
@@ -44,10 +61,66 @@ export function StorageBackupPanel({
   );
   const [confirmClear, setConfirmClear] = useState(false);
 
+  const ocrAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      ocrAbortRef.current?.abort();
+    };
+  }, []);
+
   const usageRatio =
     storage.quotaBytes && storage.usageBytes !== null && storage.quotaBytes > 0
       ? Math.min(100, Math.round((storage.usageBytes / storage.quotaBytes) * 100))
       : null;
+
+  const handlePreloadOcrModel = async () => {
+    if (busyAction) {
+      return;
+    }
+
+    const controller = new AbortController();
+    ocrAbortRef.current = controller;
+    setBusyAction('ocr');
+    setOcrMessage(null);
+    setOcrProgress({ status: 'Загрузка движка OCR…', percent: 0 });
+
+    try {
+      const cachedAt = await preloadOcrModel({
+        isOnline,
+        signal: controller.signal,
+        onProgress: (nextProgress) => setOcrProgress(nextProgress),
+      });
+      setOcrModelCachedAt(cachedAt);
+      setOcrMessage({
+        tone: 'info',
+        text: 'Словарь rus+eng загружен. OCR готов к работе офлайн.',
+      });
+    } catch (error) {
+      if (isAbortError(error)) {
+        setOcrMessage({
+          tone: 'info',
+          text: 'Предзагрузка словаря отменена.',
+        });
+      } else {
+        setOcrMessage({
+          tone: 'error',
+          text:
+            error instanceof Error
+              ? error.message
+              : 'Не удалось загрузить модель OCR.',
+        });
+      }
+    } finally {
+      ocrAbortRef.current = null;
+      setOcrProgress(null);
+      setBusyAction(null);
+    }
+  };
+
+  const handleCancelPreloadOcr = () => {
+    ocrAbortRef.current?.abort();
+  };
 
   const handleExportZip = async () => {
     if (busyAction) {
@@ -275,6 +348,75 @@ export function StorageBackupPanel({
             <p>Подсчёт записей в IndexedDB…</p>
           )}
         </div>
+      </section>
+
+      <section className="space-y-2.5 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900/90">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
+            Офлайн-OCR (rus+eng)
+          </p>
+          <span
+            className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+              ocrModelCachedAt
+                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            {ocrModelCachedAt ? 'Готов' : 'Не загружен'}
+          </span>
+        </div>
+
+        <p className="text-xs text-slate-600 dark:text-slate-400">
+          {ocrModelCachedAt
+            ? `Модель загружена (готов к офлайну) · ${formatNoteDate(ocrModelCachedAt)}`
+            : 'Не загружена (~12 МБ при первой загрузке)'}
+        </p>
+
+        {busyAction === 'ocr' && ocrProgress ? (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="truncate font-medium text-slate-700 dark:text-slate-200">
+                {ocrProgress.status} {ocrProgress.percent}%
+              </span>
+              <button
+                type="button"
+                onClick={handleCancelPreloadOcr}
+                className="min-h-11 shrink-0 rounded-xl px-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400"
+              >
+                Отмена
+              </button>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+              <div
+                className="h-full rounded-full bg-sky-500 transition-all"
+                style={{ width: `${Math.max(4, ocrProgress.percent)}%` }}
+              />
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            disabled={busyAction !== null}
+            onClick={() => void handlePreloadOcrModel()}
+            className="flex min-h-11 w-full items-center justify-center rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-sm font-semibold text-slate-900 transition hover:bg-slate-100 active:scale-[0.98] disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+          >
+            Загрузить модель заранее
+          </button>
+        )}
+
+        {ocrMessage ? (
+          <p
+            role="status"
+            aria-live="polite"
+            className={`rounded-xl p-2.5 text-xs leading-relaxed ${
+              ocrMessage.tone === 'error'
+                ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
+                : 'bg-sky-50 text-sky-800 dark:bg-sky-950/40 dark:text-sky-200'
+            }`}
+          >
+            {ocrMessage.text}
+          </p>
+        ) : null}
       </section>
 
       <section className="space-y-2.5 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900/90">

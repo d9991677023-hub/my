@@ -30,6 +30,7 @@ export function NoteCard({
 }: NoteCardProps) {
   const { note, attachment } = item;
   const [menuOpen, setMenuOpen] = useState(false);
+  const [thumbLoaded, setThumbLoaded] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const thumbnailUrl = useObjectUrl(
@@ -40,6 +41,10 @@ export function NoteCard({
   const audioUrl = useObjectUrl(
     note.type === 'voice' ? (attachment?.blob ?? null) : null,
   );
+
+  useEffect(() => {
+    setThumbLoaded(false);
+  }, [thumbnailUrl]);
 
   useEffect(() => {
     if (!menuOpen) {
@@ -87,7 +92,7 @@ export function NoteCard({
               type="button"
               onClick={() => onSelectTag(tag)}
               aria-pressed={isSelected}
-              className={`rounded-full px-2 py-0.5 text-xs font-medium transition active:scale-95 ${
+              className={`min-h-7 rounded-full px-2.5 py-0.5 text-xs font-medium transition active:scale-[0.98] ${
                 isSelected
                   ? 'bg-sky-600 text-white dark:bg-sky-400 dark:text-slate-950'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
@@ -112,19 +117,25 @@ export function NoteCard({
               type="button"
               onClick={() => onOpenPhoto(item)}
               aria-label="Открыть фото"
-              className="h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:border-slate-700 dark:bg-slate-800"
+              className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100 transition active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:border-slate-700 dark:bg-slate-800"
             >
+              {!thumbLoaded ? (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-0 animate-pulse bg-slate-200/80 dark:bg-slate-700/70"
+                />
+              ) : null}
               {thumbnailUrl ? (
                 <img
                   src={thumbnailUrl}
                   alt={note.content ? note.content : 'Миниатюра фото-скана'}
-                  className="h-full w-full object-cover"
+                  onLoad={() => setThumbLoaded(true)}
+                  onError={() => setThumbLoaded(true)}
+                  className={`relative h-full w-full object-cover transition-opacity duration-200 ${
+                    thumbLoaded ? 'opacity-100' : 'opacity-0'
+                  }`}
                 />
-              ) : (
-                <span className="flex h-full w-full items-center justify-center text-xs text-slate-400">
-                  Фото
-                </span>
-              )}
+              ) : null}
             </button>
 
             <button
@@ -197,7 +208,7 @@ export function NoteCard({
               src={audioUrl}
               aria-label="Воспроизведение голосовой заметки"
               onClick={(event) => event.stopPropagation()}
-              className="mt-2.5 h-10 w-full"
+              className="mt-2.5 h-10 w-full rounded-xl"
             />
           ) : null}
 
@@ -232,7 +243,7 @@ export function NoteCard({
           onClick={() => onTogglePin(note)}
           aria-pressed={note.pinned}
           aria-label={note.pinned ? 'Открепить заметку' : 'Закрепить заметку'}
-          className={`inline-flex h-9 w-9 items-center justify-center rounded-xl transition active:scale-95 ${
+          className={`inline-flex h-11 w-11 items-center justify-center rounded-xl transition active:scale-[0.98] ${
             note.pinned
               ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
               : 'text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-300'
@@ -261,7 +272,7 @@ export function NoteCard({
             aria-expanded={menuOpen}
             aria-haspopup="menu"
             aria-label="Экспорт заметки"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 active:scale-95 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 active:scale-[0.98] dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200"
           >
             <svg
               viewBox="0 0 24 24"
@@ -283,7 +294,7 @@ export function NoteCard({
             <div
               role="menu"
               aria-label="Действия экспорта заметки"
-              className="absolute right-0 bottom-[calc(100%+0.375rem)] z-20 flex w-48 flex-col gap-1 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+              className="animate-fade-in absolute right-0 bottom-[calc(100%+0.375rem)] z-20 flex w-48 flex-col gap-1 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900"
             >
               <button
                 type="button"
@@ -292,7 +303,7 @@ export function NoteCard({
                   setMenuOpen(false);
                   onCopyMarkdown(item);
                 }}
-                className="flex min-h-10 items-center rounded-xl px-3 py-1.5 text-left text-xs font-semibold text-slate-800 transition hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-800"
+                className="flex min-h-11 items-center rounded-xl px-3 py-1.5 text-left text-xs font-semibold text-slate-800 transition hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-800"
               >
                 Копировать Markdown
               </button>
@@ -303,7 +314,7 @@ export function NoteCard({
                   setMenuOpen(false);
                   onShareNote(item);
                 }}
-                className="flex min-h-10 items-center rounded-xl px-3 py-1.5 text-left text-xs font-semibold text-slate-800 transition hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-800"
+                className="flex min-h-11 items-center rounded-xl px-3 py-1.5 text-left text-xs font-semibold text-slate-800 transition hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-800"
               >
                 Поделиться
               </button>
@@ -315,7 +326,7 @@ export function NoteCard({
           type="button"
           onClick={() => onDelete(note.id)}
           aria-label="Удалить заметку"
-          className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 active:scale-95 dark:text-slate-500 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 active:scale-[0.98] dark:text-slate-500 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
         >
           <svg
             viewBox="0 0 24 24"

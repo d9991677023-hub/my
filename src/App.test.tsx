@@ -108,6 +108,15 @@ describe('App integration', () => {
     ).toBeInTheDocument();
     expect(screen.getByText(`v${__APP_VERSION__}`)).toBeInTheDocument();
 
+    // Theme switcher toggles dark mode
+    const themeGroup = screen.getByRole('group', {
+      name: 'Выбор темы оформления',
+    });
+    fireEvent.click(within(themeGroup).getByRole('button', { name: 'Тёмная' }));
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    fireEvent.click(within(themeGroup).getByRole('button', { name: 'Светлая' }));
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+
     await waitFor(() => {
       expect(screen.getByText('Офлайн')).toBeInTheDocument();
     });
@@ -202,6 +211,10 @@ describe('App integration', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Память' }));
     expect(await screen.findByText('Бэкап ещё не делался')).toBeInTheDocument();
     expect(await screen.findByText(/Всего заметок:/i)).toBeInTheDocument();
+    expect(screen.getByText('Офлайн-OCR (rus+eng)')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Загрузить модель заранее' }),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Очистить все данные' }));
     expect(
@@ -284,10 +297,13 @@ describe('App integration', () => {
     expect(screen.getByText('Договор аренды')).toBeInTheDocument();
     expect(screen.queryByText('Старая текстовая заметка')).not.toBeInTheDocument();
 
-    // Open and close lightbox
+    // Open and close lightbox, verify OCR button is present
     fireEvent.click(screen.getByRole('button', { name: 'Открыть фото' }));
     expect(
       screen.getByRole('dialog', { name: 'Просмотр фото' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Распознать текст' }),
     ).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole('button', { name: 'Закрыть просмотр фото' }),

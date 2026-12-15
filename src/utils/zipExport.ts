@@ -1,4 +1,3 @@
-import JSZip from 'jszip';
 import { db, type PocketScannerDB } from '../db/database';
 import { getActiveNotesWithAttachments } from '../db/notesRepository';
 import {
@@ -51,6 +50,7 @@ export async function buildExportZip(options: {
   const items = await getActiveNotesWithAttachments(undefined, database);
   const total = items.length;
 
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   const notesFolder = zip.folder('notes');
   const assetsFolder = zip.folder('assets');

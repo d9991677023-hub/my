@@ -23,12 +23,12 @@ export function VoiceRecorderSheet({ recorder }: VoiceRecorderSheetProps) {
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-end justify-center bg-slate-950/60 backdrop-blur-xs sm:items-center sm:p-4"
+      className="animate-fade-in fixed inset-0 z-40 flex items-end justify-center bg-slate-950/60 backdrop-blur-xs sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="voice-recorder-title"
     >
-      <div className="flex w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:rounded-3xl dark:border-slate-800 dark:bg-slate-900">
+      <div className="animate-sheet-up flex w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:rounded-3xl dark:border-slate-800 dark:bg-slate-900">
         <header className="flex items-center justify-between border-b border-slate-200/80 px-4 py-3 dark:border-slate-800">
           <h2
             id="voice-recorder-title"

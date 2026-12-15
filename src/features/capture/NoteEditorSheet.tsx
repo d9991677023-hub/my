@@ -13,12 +13,14 @@ import {
 import { copyTextToClipboard, shareSingleNote } from '../../utils/fileDelivery';
 import { formatNoteDate } from '../../utils/formatDate';
 import { serializeNoteToMarkdown } from '../../utils/markdownExport';
+import type { NoteOcrController } from '../ocr/useNoteOcr';
 
 interface NoteEditorSheetProps {
   open: boolean;
   note: Note | null;
   attachment?: Attachment | null;
   autoTagSettings: AutoTagSettings;
+  ocrController: NoteOcrController;
   onClose: () => void;
   onDelete: (id: string) => Promise<void> | void;
   onNotify: (message: string) => void;
@@ -28,6 +30,7 @@ interface NoteEditorBodyProps {
   note: Note | null;
   attachment: Attachment | null;
   autoTagSettings: AutoTagSettings;
+  ocrController: NoteOcrController;
   onClose: () => void;
   onDelete: (id: string) => Promise<void> | void;
   onNotify: (message: string) => void;
@@ -39,6 +42,7 @@ function NoteEditorBody({
   note,
   attachment,
   autoTagSettings,
+  ocrController,
   onClose,
   onDelete,
   onNotify,
@@ -56,6 +60,7 @@ function NoteEditorBody({
     note ? 'saved' : 'idle',
   );
   const [canDelete, setCanDelete] = useState<boolean>(Boolean(note));
+  const [ocrError, setOcrError] = useState<string | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const noteIdRef = useRef<string | null>(note?.id ?? null);
@@ -386,6 +391,58 @@ function NoteEditorBody({
     }
   };
 
+  const handleRunOcr = async () => {
+    if (
+      noteType !== 'photo' ||
+      !attachment ||
+      !noteIdRef.current ||
+      ocrController.isRunning
+    ) {
+      return;
+    }
+
+    setOcrError(null);
+    await flushSave(false);
+
+    const result = await ocrController.recognizeNote(
+      noteIdRef.current,
+      attachment.blob,
+    );
+
+    if (!mountedRef.current) {
+      return;
+    }
+
+    if (result.status === 'updated' && result.mergedContent !== undefined) {
+      const merged = result.mergedContent;
+      const mergedDetails = computeNoteTagDetails({
+        type: noteType,
+        content: merged,
+        settings: autoTagSettings,
+        dismissedTags: dismissedTagsRef.current,
+      });
+      latestTextRef.current = merged;
+      lastSavedSignatureRef.current = JSON.stringify({
+        content: merged,
+        pinned: pinnedRef.current,
+        tags: mergedDetails.tags,
+        dismissedTags: dismissedTagsRef.current,
+      });
+      setText(merged);
+      setSaveStatus('saved');
+      onNotify('Текст распознан');
+    } else if (result.status === 'empty') {
+      onNotify('Текст на изображении не найден');
+    } else if (result.status === 'error') {
+      setOcrError(
+        result.errorMessage ?? 'Не удалось распознать текст на изображении.',
+      );
+    }
+  };
+
+  const isCurrentNoteOcrRunning =
+    Boolean(note?.id) && ocrController.activeNoteId === note?.id;
+
   const statusText =
     saveStatus === 'saving'
       ? 'Сохранение…'
@@ -404,14 +461,14 @@ function NoteEditorBody({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-end justify-center bg-slate-950/55 backdrop-blur-xs sm:items-center sm:p-4"
+      className="animate-fade-in fixed inset-0 z-40 flex items-end justify-center bg-slate-950/55 backdrop-blur-xs sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="note-editor-title"
       onClick={handleClose}
     >
       <div
-        className="flex h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:h-[78dvh] sm:rounded-3xl dark:border-slate-800 dark:bg-slate-900"
+        className="animate-sheet-up flex h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:h-[78dvh] sm:rounded-3xl dark:border-slate-800 dark:bg-slate-900"
         onClick={(event) => event.stopPropagation()}
       >
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 px-4 py-3 dark:border-slate-800">
@@ -434,7 +491,7 @@ function NoteEditorBody({
               aria-pressed={pinned}
               aria-label={pinned ? 'Открепить заметку' : 'Закрепить заметку'}
               title={pinned ? 'Открепить' : 'Закрепить'}
-              className={`inline-flex h-11 w-11 items-center justify-center rounded-xl transition active:scale-95 ${
+              className={`inline-flex h-11 w-11 items-center justify-center rounded-xl transition active:scale-[0.98] ${
                 pinned
                   ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
                   : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
@@ -461,7 +518,7 @@ function NoteEditorBody({
                 type="button"
                 onClick={() => void handleDelete()}
                 aria-label="Удалить заметку"
-                className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-rose-600 transition hover:bg-rose-50 active:scale-95 dark:text-rose-400 dark:hover:bg-rose-950/50"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-rose-600 transition hover:bg-rose-50 active:scale-[0.98] dark:text-rose-400 dark:hover:bg-rose-950/50"
               >
                 <svg
                   viewBox="0 0 24 24"
@@ -483,7 +540,7 @@ function NoteEditorBody({
             <button
               type="button"
               onClick={handleClose}
-              className="min-h-11 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition active:scale-95 dark:bg-sky-500 dark:text-slate-950"
+              className="min-h-11 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition active:scale-[0.98] dark:bg-sky-500 dark:text-slate-950"
             >
               Готово
             </button>
@@ -512,7 +569,7 @@ function NoteEditorBody({
                       type="button"
                       onClick={() => handleDismissAutoTag(tag)}
                       aria-label={`Удалить тег #${tag}`}
-                      className="-mr-1 inline-flex h-4 w-4 items-center justify-center rounded-full text-sky-700/80 transition hover:bg-sky-500/20 hover:text-sky-900 dark:text-sky-300/80 dark:hover:text-white"
+                      className="-mr-1 inline-flex h-5 w-5 items-center justify-center rounded-full text-sky-700/80 transition hover:bg-sky-500/20 hover:text-sky-900 dark:text-sky-300/80 dark:hover:text-white"
                     >
                       ×
                     </button>
@@ -520,6 +577,52 @@ function NoteEditorBody({
                 </span>
               );
             })}
+          </div>
+        ) : null}
+
+        {noteType === 'photo' && attachment ? (
+          <div className="shrink-0 space-y-2 border-b border-slate-200/70 bg-slate-50/60 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950/40">
+            {isCurrentNoteOcrRunning && ocrController.progress ? (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="truncate font-medium text-slate-700 dark:text-slate-200">
+                    {ocrController.progress.status}{' '}
+                    {ocrController.progress.percent}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={ocrController.cancelOcr}
+                    className="min-h-11 shrink-0 rounded-lg px-2.5 text-xs font-semibold text-rose-600 transition hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                  >
+                    Отмена
+                  </button>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                  <div
+                    className="h-full rounded-full bg-sky-500 transition-all"
+                    style={{ width: `${Math.max(4, ocrController.progress.percent)}%` }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={ocrController.isRunning}
+                onClick={() => void handleRunOcr()}
+                className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-800 transition hover:bg-sky-100 active:scale-[0.98] disabled:opacity-50 dark:border-sky-800/60 dark:bg-sky-950/40 dark:text-sky-200 dark:hover:bg-sky-900/50"
+              >
+                Распознать текст
+              </button>
+            )}
+
+            {ocrError ? (
+              <p
+                role="alert"
+                className="rounded-xl bg-rose-50 px-3 py-2 text-xs leading-relaxed text-rose-700 dark:bg-rose-950/40 dark:text-rose-300"
+              >
+                {ocrError}
+              </p>
+            ) : null}
           </div>
         ) : null}
 
@@ -566,6 +669,7 @@ export function NoteEditorSheet({
   note,
   attachment = null,
   autoTagSettings,
+  ocrController,
   onClose,
   onDelete,
   onNotify,
@@ -580,6 +684,7 @@ export function NoteEditorSheet({
       note={note}
       attachment={attachment}
       autoTagSettings={autoTagSettings}
+      ocrController={ocrController}
       onClose={onClose}
       onDelete={onDelete}
       onNotify={onNotify}

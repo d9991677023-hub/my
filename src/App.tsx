@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { UndoToast } from './components/UndoToast';
+import { UpdateBanner } from './components/UpdateBanner';
 import {
   cleanupOrphanedAttachments,
   deleteNote,
@@ -17,7 +18,9 @@ import { useDiagnostics } from './features/diagnostics/useDiagnostics';
 import { NotesFeed } from './features/notes/NotesFeed';
 import { PhotoLightbox } from './features/notes/PhotoLightbox';
 import { useNotes } from './features/notes/useNotes';
+import { useNoteOcr } from './features/ocr/useNoteOcr';
 import { useAutoTagSettings } from './features/settings/useAutoTagSettings';
+import { useTheme } from './features/settings/useTheme';
 import type { Note, NoteWithAttachment } from './types/note';
 import {
   isBackupOverdue,
@@ -44,7 +47,12 @@ const TYPE_FILTER_OPTIONS: ReadonlyArray<{
 export function App() {
   const diagnostics = useDiagnostics();
   const autoTagController = useAutoTagSettings();
+  const { theme, setTheme } = useTheme();
   const voiceRecorder = useVoiceRecorder(autoTagController.settings);
+  const ocrController = useNoteOcr({
+    isOnline: diagnostics.isOnline,
+    autoTagSettings: autoTagController.settings,
+  });
 
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
@@ -274,14 +282,14 @@ export function App() {
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
                 placeholder="Поиск заметок и #тегов…"
-                className="h-11 w-full rounded-2xl border border-slate-200 bg-slate-100/80 pr-9 pl-9 text-base text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-slate-800/80 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-400 dark:focus:bg-slate-800"
+                className="h-11 w-full rounded-2xl border border-slate-200 bg-slate-100/80 pr-11 pl-9 text-base text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-slate-800/80 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-400 dark:focus:bg-slate-800"
               />
               {searchQuery ? (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
                   aria-label="Очистить поиск"
-                  className="absolute top-1/2 right-1.5 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  className="absolute top-0 right-0 inline-flex h-11 w-11 items-center justify-center rounded-2xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
                 >
                   <svg
                     viewBox="0 0 24 24"
@@ -310,7 +318,7 @@ export function App() {
                   ? 'Настройки, память и бэкап (рекомендуется резервная копия)'
                   : 'Настройки, память и диагностика'
               }
-              className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-slate-200 bg-white text-slate-700 shadow-xs transition hover:bg-slate-100 active:scale-95 dark:border-slate-800 dark:bg-slate-800/90 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-slate-200 bg-white text-slate-700 shadow-xs transition hover:bg-slate-100 active:scale-[0.98] dark:border-slate-800 dark:bg-slate-800/90 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <svg
                 viewBox="0 0 24 24"
@@ -360,7 +368,7 @@ export function App() {
                   type="button"
                   aria-pressed={active}
                   onClick={() => setTypeFilter(option.value)}
-                  className={`min-h-8 rounded-xl px-2 text-xs font-semibold transition active:scale-95 ${
+                  className={`min-h-9 rounded-xl px-2 text-xs font-semibold transition active:scale-[0.98] ${
                     active
                       ? 'bg-slate-900 text-white dark:bg-sky-500 dark:text-slate-950'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-800'
@@ -386,7 +394,7 @@ export function App() {
                     type="button"
                     aria-pressed={active}
                     onClick={() => handleToggleTag(tag)}
-                    className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold transition active:scale-95 ${
+                    className={`min-h-8 shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold transition active:scale-[0.98] ${
                       active
                         ? 'bg-sky-600 text-white dark:bg-sky-400 dark:text-slate-950'
                         : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
@@ -430,13 +438,19 @@ export function App() {
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed inset-x-0 bottom-[calc(max(env(safe-area-inset-bottom),0.75rem)+5.25rem)] z-50 flex justify-center px-4"
+          className="animate-fade-in pointer-events-none fixed inset-x-0 bottom-[calc(max(env(safe-area-inset-bottom),0.75rem)+5.25rem)] z-50 flex justify-center px-4"
         >
           <div className="rounded-full bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-lg ring-1 ring-white/10 dark:bg-slate-800">
             {infoToast}
           </div>
         </div>
       ) : null}
+
+      <UpdateBanner
+        visible={diagnostics.updateAvailable && deletedNote === null && !infoToast}
+        onApply={() => void diagnostics.applyUpdate()}
+        onDismiss={diagnostics.dismissUpdateBanner}
+      />
 
       <UndoToast
         visible={deletedNote !== null}
@@ -449,6 +463,7 @@ export function App() {
         note={editorState.note}
         attachment={editorAttachment}
         autoTagSettings={autoTagController.settings}
+        ocrController={ocrController}
         onClose={handleCloseEditor}
         onDelete={handleDeleteNote}
         onNotify={showInfoToast}
@@ -464,8 +479,10 @@ export function App() {
 
       <PhotoLightbox
         item={lightboxItem}
+        ocrController={ocrController}
         onClose={() => setLightboxNoteId(null)}
         onEditCaption={handleOpenNote}
+        onNotify={showInfoToast}
       />
 
       <DiagnosticsSheet
@@ -473,6 +490,8 @@ export function App() {
         onClose={() => setDiagnosticsOpen(false)}
         diagnostics={diagnostics}
         autoTagController={autoTagController}
+        theme={theme}
+        onChangeTheme={setTheme}
         lastBackupAt={lastBackupAt}
         onBackupCompleted={handleBackupCompleted}
       />

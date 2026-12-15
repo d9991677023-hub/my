@@ -31,9 +31,15 @@ export function useDiagnostics() {
     checking: false,
     message: null,
   });
+  const [updateAvailable, setUpdateAvailable] = useState(false);
 
   const connectivitySeqRef = useRef(0);
   const mountedRef = useRef(true);
+  const hadControllerOnStartRef = useRef(
+    typeof navigator !== 'undefined' &&
+      'serviceWorker' in navigator &&
+      Boolean(navigator.serviceWorker.controller),
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -142,6 +148,9 @@ export function useDiagnostics() {
     const handleControllerChange = () => {
       if (active) {
         void refreshServiceWorker();
+        if (hadControllerOnStartRef.current) {
+          setUpdateAvailable(true);
+        }
       }
     };
 
@@ -154,6 +163,9 @@ export function useDiagnostics() {
         if (!active || !registration) {
           return;
         }
+        if (registration.waiting) {
+          setUpdateAvailable(true);
+        }
         const handleUpdateFound = () => {
           void refreshServiceWorker();
           const installing = registration.installing;
@@ -161,8 +173,15 @@ export function useDiagnostics() {
             return;
           }
           const handleStateChange = () => {
-            if (active) {
-              void refreshServiceWorker();
+            if (!active) {
+              return;
+            }
+            void refreshServiceWorker();
+            if (
+              installing.state === 'installed' &&
+              hadControllerOnStartRef.current
+            ) {
+              setUpdateAvailable(true);
             }
           };
           installing.addEventListener('statechange', handleStateChange);
@@ -217,6 +236,9 @@ export function useDiagnostics() {
       ]);
 
       if (registration.installing || registration.waiting) {
+        if (registration.waiting) {
+          setUpdateAvailable(true);
+        }
         setUpdateCheck({
           checking: false,
           message: 'Найдено обновление — выполняется установка…',
@@ -240,13 +262,34 @@ export function useDiagnostics() {
     }
   }, [refreshServiceWorker, refreshStorage, verifyConnectivity]);
 
+  const applyUpdate = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      try {
+        const registration = await navigator.serviceWorker.getRegistration();
+        if (registration?.waiting) {
+          registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+        }
+      } catch {
+        // Reload even if registration check fails
+      }
+    }
+    window.location.reload();
+  }, []);
+
+  const dismissUpdateBanner = useCallback(() => {
+    setUpdateAvailable(false);
+  }, []);
+
   return {
     displayMode,
     isOnline,
     swInfo,
     storage,
     updateCheck,
+    updateAvailable,
     checkForUpdates,
+    applyUpdate,
+    dismissUpdateBanner,
     verifyConnectivity,
     refreshStorage,
   };

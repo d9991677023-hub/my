@@ -21,6 +21,24 @@ export default defineConfig({
       includeAssets: ['apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
       workbox: {
         globPatterns: ['**/*.{js,css,html,png,svg,ico}'],
+        runtimeCaching: [
+          {
+            urlPattern: ({ url }) =>
+              url.origin === 'https://cdn.jsdelivr.net' ||
+              url.origin === 'https://tessdata.projectnaptha.com',
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'ocr-tesseract-assets',
+              expiration: {
+                maxEntries: 32,
+                maxAgeSeconds: 60 * 60 * 24 * 365,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
+        ],
       },
       manifest: {
         name: 'Карманный сканер',

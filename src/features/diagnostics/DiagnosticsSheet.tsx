@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { StatusRow } from '../../components/StatusRow';
 import { formatBytes } from '../../utils/diagnostics';
+import type { ThemeMode } from '../../utils/theme';
 import type { AutoTagSettingsController } from '../settings/useAutoTagSettings';
 import { StorageBackupPanel } from './StorageBackupPanel';
 import type { DiagnosticsState } from './useDiagnostics';
@@ -10,17 +11,27 @@ interface DiagnosticsSheetProps {
   onClose: () => void;
   diagnostics: DiagnosticsState;
   autoTagController: AutoTagSettingsController;
+  theme: ThemeMode;
+  onChangeTheme: (mode: ThemeMode) => void;
   lastBackupAt: number | null;
   onBackupCompleted: (timestamp: number) => void;
 }
 
 type SettingsTab = 'diagnostics' | 'autotags' | 'storage';
 
+const THEME_OPTIONS: ReadonlyArray<{ value: ThemeMode; label: string }> = [
+  { value: 'system', label: 'Системная' },
+  { value: 'light', label: 'Светлая' },
+  { value: 'dark', label: 'Тёмная' },
+];
+
 export function DiagnosticsSheet({
   open,
   onClose,
   diagnostics,
   autoTagController,
+  theme,
+  onChangeTheme,
   lastBackupAt,
   onBackupCompleted,
 }: DiagnosticsSheetProps) {
@@ -129,14 +140,14 @@ export function DiagnosticsSheet({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-xs sm:items-center sm:p-4"
+      className="animate-fade-in fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-xs sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="diagnostics-sheet-title"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-slate-50 shadow-2xl sm:rounded-3xl dark:border-slate-800 dark:bg-slate-950"
+        className="animate-sheet-up flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-slate-50 shadow-2xl sm:rounded-3xl dark:border-slate-800 dark:bg-slate-950"
         onClick={(event) => event.stopPropagation()}
       >
         <header className="shrink-0 border-b border-slate-200/80 bg-white px-4 pt-3.5 pb-3 dark:border-slate-800 dark:bg-slate-900/90">
@@ -166,7 +177,7 @@ export function DiagnosticsSheet({
               type="button"
               onClick={onClose}
               aria-label="Закрыть диагностику"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 active:scale-95 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 active:scale-[0.98] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
             >
               <svg
                 viewBox="0 0 24 24"
@@ -191,7 +202,7 @@ export function DiagnosticsSheet({
               role="tab"
               aria-selected={activeTab === 'diagnostics'}
               onClick={() => setActiveTab('diagnostics')}
-              className={`min-h-9 rounded-xl px-2 text-xs font-semibold transition sm:text-sm ${
+              className={`min-h-11 rounded-xl px-2 text-xs font-semibold transition sm:text-sm ${
                 activeTab === 'diagnostics'
                   ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-50'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
@@ -204,7 +215,7 @@ export function DiagnosticsSheet({
               role="tab"
               aria-selected={activeTab === 'autotags'}
               onClick={() => setActiveTab('autotags')}
-              className={`min-h-9 rounded-xl px-2 text-xs font-semibold transition sm:text-sm ${
+              className={`min-h-11 rounded-xl px-2 text-xs font-semibold transition sm:text-sm ${
                 activeTab === 'autotags'
                   ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-50'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
@@ -217,7 +228,7 @@ export function DiagnosticsSheet({
               role="tab"
               aria-selected={activeTab === 'storage'}
               onClick={() => setActiveTab('storage')}
-              className={`min-h-9 rounded-xl px-2 text-xs font-semibold transition sm:text-sm ${
+              className={`min-h-11 rounded-xl px-2 text-xs font-semibold transition sm:text-sm ${
                 activeTab === 'storage'
                   ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-50'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
@@ -231,6 +242,36 @@ export function DiagnosticsSheet({
         {activeTab === 'diagnostics' ? (
           <>
             <div className="flex-1 space-y-3 overflow-y-auto overscroll-y-contain p-4">
+              <div className="rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900/90">
+                <p className="text-xs font-medium tracking-wide text-slate-500 uppercase dark:text-slate-400">
+                  Тема оформления
+                </p>
+                <div
+                  role="group"
+                  aria-label="Выбор темы оформления"
+                  className="mt-2 grid grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1 dark:bg-slate-800"
+                >
+                  {THEME_OPTIONS.map((option) => {
+                    const active = theme === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onChangeTheme(option.value)}
+                        className={`min-h-11 rounded-xl px-2 text-xs font-semibold transition active:scale-[0.98] ${
+                          active
+                            ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-50'
+                            : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <StatusRow
                 label="Режим запуска"
                 value={
@@ -296,7 +337,7 @@ export function DiagnosticsSheet({
                 type="button"
                 onClick={() => void checkForUpdates()}
                 disabled={updateCheck.checking}
-                className="flex min-h-12 w-full items-center justify-center rounded-2xl bg-slate-900 px-4 py-3 text-base font-semibold text-white shadow-xs transition active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 dark:bg-sky-500 dark:text-slate-950"
+                className="flex min-h-12 w-full items-center justify-center rounded-2xl bg-slate-900 px-4 py-3 text-base font-semibold text-white shadow-xs transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 dark:bg-sky-500 dark:text-slate-950"
               >
                 {updateCheck.checking ? 'Проверка обновления…' : 'Проверить обновление'}
               </button>
@@ -430,7 +471,7 @@ export function DiagnosticsSheet({
                           type="button"
                           onClick={() => removeRule(rule.id)}
                           aria-label={`Удалить правило ${rule.keyword}`}
-                          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 dark:text-slate-500 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
+                          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 dark:text-slate-500 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
                         >
                           <svg
                             viewBox="0 0 24 24"
@@ -458,7 +499,7 @@ export function DiagnosticsSheet({
               <button
                 type="button"
                 onClick={resetDefaults}
-                className="flex min-h-11 w-full items-center justify-center rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 active:scale-[0.99] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                className="flex min-h-11 w-full items-center justify-center rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 active:scale-[0.98] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               >
                 Сбросить по умолчанию
               </button>
@@ -467,6 +508,7 @@ export function DiagnosticsSheet({
         ) : (
           <StorageBackupPanel
             storage={storage}
+            isOnline={isOnline}
             autoTagRules={settings.rules}
             lastBackupAt={lastBackupAt}
             onBackupCompleted={onBackupCompleted}
