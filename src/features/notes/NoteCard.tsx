@@ -1,37 +1,162 @@
-import type { Note } from '../../types/note';
+import type { Note, NoteWithAttachment } from '../../types/note';
+import { formatDuration } from '../../utils/audioRecorder';
+import { formatBytes } from '../../utils/diagnostics';
 import { formatNoteDate } from '../../utils/formatDate';
+import { useObjectUrl } from '../../utils/useObjectUrl';
 
 interface NoteCardProps {
-  note: Note;
-  onOpen: (note: Note) => void;
+  item: NoteWithAttachment;
+  onOpenNote: (note: Note) => void;
+  onOpenPhoto: (item: NoteWithAttachment) => void;
   onDelete: (id: string) => void;
 }
 
-export function NoteCard({ note, onOpen, onDelete }: NoteCardProps) {
+export function NoteCard({
+  item,
+  onOpenNote,
+  onOpenPhoto,
+  onDelete,
+}: NoteCardProps) {
+  const { note, attachment } = item;
+
+  const thumbnailUrl = useObjectUrl(
+    note.type === 'photo'
+      ? (attachment?.thumbnailBlob ?? attachment?.blob ?? null)
+      : null,
+  );
+  const audioUrl = useObjectUrl(
+    note.type === 'voice' ? (attachment?.blob ?? null) : null,
+  );
+
   return (
     <article className="flex items-stretch gap-2 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-xs transition hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900/90 dark:hover:border-slate-700">
-      <button
-        type="button"
-        onClick={() => onOpen(note)}
-        className="min-w-0 flex-1 rounded-xl text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
-      >
-        <div className="flex items-center gap-2">
-          <time
-            dateTime={new Date(note.createdAt).toISOString()}
-            className="text-xs font-medium text-slate-500 dark:text-slate-400"
+      {note.type === 'photo' ? (
+        <div className="flex min-w-0 flex-1 gap-3">
+          <button
+            type="button"
+            onClick={() => onOpenPhoto(item)}
+            aria-label="Открыть фото"
+            className="h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:border-slate-700 dark:bg-slate-800"
           >
-            {formatNoteDate(note.createdAt)}
-          </time>
-          {note.pinned ? (
-            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
-              Закреплено
-            </span>
+            {thumbnailUrl ? (
+              <img
+                src={thumbnailUrl}
+                alt={note.content ? note.content : 'Миниатюра фото-скана'}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <span className="flex h-full w-full items-center justify-center text-xs text-slate-400">
+                Фото
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenNote(note)}
+            className="min-w-0 flex-1 rounded-xl text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              <time
+                dateTime={new Date(note.createdAt).toISOString()}
+                className="text-xs font-medium text-slate-500 dark:text-slate-400"
+              >
+                {formatNoteDate(note.createdAt)}
+              </time>
+              {attachment ? (
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                  {formatBytes(attachment.size)}
+                </span>
+              ) : null}
+              {note.pinned ? (
+                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                  Закреплено
+                </span>
+              ) : null}
+            </div>
+
+            {note.content ? (
+              <p className="mt-1.5 line-clamp-3 text-[15px] leading-snug break-words whitespace-pre-wrap text-slate-900 dark:text-slate-100">
+                {note.content}
+              </p>
+            ) : (
+              <p className="mt-1.5 text-sm text-slate-400 dark:text-slate-500">
+                Добавить подпись…
+              </p>
+            )}
+          </button>
+        </div>
+      ) : note.type === 'voice' ? (
+        <div className="min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => onOpenNote(note)}
+            className="w-full rounded-xl text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              <time
+                dateTime={new Date(note.createdAt).toISOString()}
+                className="text-xs font-medium text-slate-500 dark:text-slate-400"
+              >
+                {formatNoteDate(note.createdAt)}
+              </time>
+              <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[11px] font-semibold text-sky-700 tabular-nums dark:text-sky-300">
+                Голос · {formatDuration(attachment?.durationSec ?? 0)}
+              </span>
+              {note.pinned ? (
+                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                  Закреплено
+                </span>
+              ) : null}
+            </div>
+
+            {note.content ? (
+              <p className="mt-1.5 line-clamp-3 text-[15px] leading-snug break-words whitespace-pre-wrap text-slate-900 dark:text-slate-100">
+                {note.content}
+              </p>
+            ) : (
+              <p className="mt-1.5 text-sm text-slate-400 dark:text-slate-500">
+                Добавить текстовую пометку…
+              </p>
+            )}
+          </button>
+
+          {audioUrl ? (
+            <audio
+              controls
+              playsInline
+              preload="metadata"
+              src={audioUrl}
+              aria-label="Воспроизведение голосовой заметки"
+              onClick={(event) => event.stopPropagation()}
+              className="mt-2.5 h-10 w-full"
+            />
           ) : null}
         </div>
-        <p className="mt-1.5 line-clamp-3 text-[15px] leading-snug break-words whitespace-pre-wrap text-slate-900 dark:text-slate-100">
-          {note.content}
-        </p>
-      </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => onOpenNote(note)}
+          className="min-w-0 flex-1 rounded-xl text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+        >
+          <div className="flex items-center gap-2">
+            <time
+              dateTime={new Date(note.createdAt).toISOString()}
+              className="text-xs font-medium text-slate-500 dark:text-slate-400"
+            >
+              {formatNoteDate(note.createdAt)}
+            </time>
+            {note.pinned ? (
+              <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                Закреплено
+              </span>
+            ) : null}
+          </div>
+          <p className="mt-1.5 line-clamp-3 text-[15px] leading-snug break-words whitespace-pre-wrap text-slate-900 dark:text-slate-100">
+            {note.content}
+          </p>
+        </button>
+      )}
 
       <button
         type="button"

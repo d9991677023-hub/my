@@ -1,28 +1,41 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { UndoToast } from './components/UndoToast';
-import { deleteNote, restoreNote } from './db/notesRepository';
+import {
+  cleanupOrphanedAttachments,
+  deleteNote,
+  purgeNoteAttachments,
+  restoreNote,
+} from './db/notesRepository';
 import { CaptureBar } from './features/capture/CaptureBar';
 import { NoteEditorSheet } from './features/capture/NoteEditorSheet';
+import { PhotoPreviewSheet } from './features/capture/PhotoPreviewSheet';
+import { useVoiceRecorder } from './features/capture/useVoiceRecorder';
+import { VoiceRecorderSheet } from './features/capture/VoiceRecorderSheet';
 import { DiagnosticsSheet } from './features/diagnostics/DiagnosticsSheet';
 import { useDiagnostics } from './features/diagnostics/useDiagnostics';
 import { NotesFeed } from './features/notes/NotesFeed';
+import { PhotoLightbox } from './features/notes/PhotoLightbox';
 import { useNotes } from './features/notes/useNotes';
-import type { Note } from './types/note';
+import type { Note, NoteWithAttachment } from './types/note';
 
 const UNDO_TIMEOUT_MS = 5000;
 
 export function App() {
   const diagnostics = useDiagnostics();
+  const voiceRecorder = useVoiceRecorder();
   const [searchQuery, setSearchQuery] = useState('');
-  const { notes, isLoading } = useNotes(searchQuery);
+  const { items, isLoading } = useNotes(searchQuery);
 
   const [editorState, setEditorState] = useState<{
     open: boolean;
     note: Note | null;
   }>({ open: false, note: null });
 
+  const [pendingPhotoFile, setPendingPhotoFile] = useState<File | null>(null);
+  const [lightboxNoteId, setLightboxNoteId] = useState<string | null>(null);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [deletedNote, setDeletedNote] = useState<Note | null>(null);
+  const deletedNoteRef = useRef<Note | null>(null);
   const undoTimerRef = useRef<number | null>(null);
 
   const clearUndoTimer = useCallback(() => {
@@ -30,6 +43,10 @@ export function App() {
       window.clearTimeout(undoTimerRef.current);
       undoTimerRef.current = null;
     }
+  }, []);
+
+  useEffect(() => {
+    void cleanupOrphanedAttachments();
   }, []);
 
   useEffect(() => {
@@ -50,33 +67,58 @@ export function App() {
     setEditorState({ open: false, note: null });
   }, []);
 
+  const handleOpenPhoto = useCallback((item: NoteWithAttachment) => {
+    setLightboxNoteId(item.note.id);
+  }, []);
+
   const handleDeleteNote = useCallback(
     async (id: string) => {
+      const previousPending = deletedNoteRef.current;
+      if (previousPending && previousPending.id !== id) {
+        clearUndoTimer();
+        deletedNoteRef.current = null;
+        setDeletedNote(null);
+        void purgeNoteAttachments(previousPending.id);
+      }
+
       const removed = await deleteNote(id);
       if (!removed) {
         return;
       }
 
+      if (lightboxNoteId === id) {
+        setLightboxNoteId(null);
+      }
+
       clearUndoTimer();
+      deletedNoteRef.current = removed;
       setDeletedNote(removed);
       undoTimerRef.current = window.setTimeout(() => {
         undoTimerRef.current = null;
+        deletedNoteRef.current = null;
         setDeletedNote(null);
+        void purgeNoteAttachments(removed.id);
       }, UNDO_TIMEOUT_MS);
     },
-    [clearUndoTimer],
+    [clearUndoTimer, lightboxNoteId],
   );
 
   const handleUndoDelete = useCallback(async () => {
-    if (!deletedNote) {
+    const noteToRestore = deletedNoteRef.current;
+    if (!noteToRestore) {
       return;
     }
 
-    const noteToRestore = deletedNote;
     clearUndoTimer();
+    deletedNoteRef.current = null;
     setDeletedNote(null);
     await restoreNote(noteToRestore);
-  }, [clearUndoTimer, deletedNote]);
+  }, [clearUndoTimer]);
+
+  const lightboxItem =
+    lightboxNoteId !== null
+      ? (items.find((entry) => entry.note.id === lightboxNoteId) ?? null)
+      : null;
 
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
@@ -172,17 +214,22 @@ export function App() {
       <main className="flex-1 overflow-y-auto overscroll-y-contain px-3 py-3">
         <div className="mx-auto w-full max-w-md">
           <NotesFeed
-            notes={notes}
+            items={items}
             isLoading={isLoading}
             searchQuery={searchQuery}
             onClearSearch={() => setSearchQuery('')}
             onOpenNote={handleOpenNote}
+            onOpenPhoto={handleOpenPhoto}
             onDeleteNote={(id) => void handleDeleteNote(id)}
           />
         </div>
       </main>
 
-      <CaptureBar onCreateTextNote={handleOpenNewNote} />
+      <CaptureBar
+        onCreateTextNote={handleOpenNewNote}
+        onSelectPhotoFile={(file) => setPendingPhotoFile(file)}
+        onStartVoiceRecording={voiceRecorder.startRecording}
+      />
 
       <UndoToast
         visible={deletedNote !== null}
@@ -195,6 +242,19 @@ export function App() {
         note={editorState.note}
         onClose={handleCloseEditor}
         onDelete={handleDeleteNote}
+      />
+
+      <PhotoPreviewSheet
+        file={pendingPhotoFile}
+        onClose={() => setPendingPhotoFile(null)}
+      />
+
+      <VoiceRecorderSheet recorder={voiceRecorder} />
+
+      <PhotoLightbox
+        item={lightboxItem}
+        onClose={() => setLightboxNoteId(null)}
+        onEditCaption={handleOpenNote}
       />
 
       <DiagnosticsSheet

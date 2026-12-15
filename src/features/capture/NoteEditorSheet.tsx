@@ -24,6 +24,7 @@ interface NoteEditorBodyProps {
 const AUTOSAVE_DEBOUNCE_MS = 300;
 
 function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
+  const allowsEmptyContent = note?.type === 'photo' || note?.type === 'voice';
   const initialContent = note?.content ?? '';
   const [text, setText] = useState<string>(initialContent);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>(
@@ -56,46 +57,70 @@ function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
     }
   }, []);
 
-  const persistText = useCallback((nextText: string, isClosing: boolean) => {
-    if (isDeletingRef.current) {
-      return saveQueueRef.current;
-    }
-
-    const hasContent = nextText.trim().length > 0;
-
-    if (!hasContent) {
-      if (isClosing && createdInSessionRef.current && noteIdRef.current) {
-        const idToRemove = noteIdRef.current;
-        noteIdRef.current = null;
-        createdInSessionRef.current = false;
-        lastSavedContentRef.current = '';
-        if (mountedRef.current) {
-          setCanDelete(false);
-        }
-        saveQueueRef.current = saveQueueRef.current.then(async () => {
-          await deleteNote(idToRemove);
-        });
+  const persistText = useCallback(
+    (nextText: string, isClosing: boolean) => {
+      if (isDeletingRef.current) {
+        return saveQueueRef.current;
       }
-      return saveQueueRef.current;
-    }
 
-    if (nextText === lastSavedContentRef.current) {
-      return saveQueueRef.current;
-    }
+      const hasContent = nextText.trim().length > 0;
 
-    if (!noteIdRef.current) {
-      const newId = generateId();
-      noteIdRef.current = newId;
-      createdInSessionRef.current = true;
+      if (!hasContent && !allowsEmptyContent) {
+        if (isClosing && createdInSessionRef.current && noteIdRef.current) {
+          const idToRemove = noteIdRef.current;
+          noteIdRef.current = null;
+          createdInSessionRef.current = false;
+          lastSavedContentRef.current = '';
+          if (mountedRef.current) {
+            setCanDelete(false);
+          }
+          saveQueueRef.current = saveQueueRef.current.then(async () => {
+            await deleteNote(idToRemove);
+          });
+        }
+        return saveQueueRef.current;
+      }
+
+      if (nextText === lastSavedContentRef.current) {
+        return saveQueueRef.current;
+      }
+
+      if (!noteIdRef.current) {
+        const newId = generateId();
+        noteIdRef.current = newId;
+        createdInSessionRef.current = true;
+        lastSavedContentRef.current = nextText;
+        if (mountedRef.current) {
+          setCanDelete(true);
+          setSaveStatus('saving');
+        }
+
+        saveQueueRef.current = saveQueueRef.current
+          .then(async () => {
+            await createNote({ id: newId, content: nextText });
+            if (mountedRef.current && !isDeletingRef.current) {
+              setSaveStatus('saved');
+            }
+          })
+          .catch(() => {
+            if (mountedRef.current && !isDeletingRef.current) {
+              setSaveStatus('idle');
+            }
+          });
+
+        return saveQueueRef.current;
+      }
+
+      const targetId = noteIdRef.current;
+      const valueToStore = allowsEmptyContent ? nextText.trim() : nextText;
       lastSavedContentRef.current = nextText;
       if (mountedRef.current) {
-        setCanDelete(true);
         setSaveStatus('saving');
       }
 
       saveQueueRef.current = saveQueueRef.current
         .then(async () => {
-          await createNote({ id: newId, content: nextText });
+          await updateNote(targetId, { content: valueToStore });
           if (mountedRef.current && !isDeletingRef.current) {
             setSaveStatus('saved');
           }
@@ -107,29 +132,9 @@ function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
         });
 
       return saveQueueRef.current;
-    }
-
-    const targetId = noteIdRef.current;
-    lastSavedContentRef.current = nextText;
-    if (mountedRef.current) {
-      setSaveStatus('saving');
-    }
-
-    saveQueueRef.current = saveQueueRef.current
-      .then(async () => {
-        await updateNote(targetId, { content: nextText });
-        if (mountedRef.current && !isDeletingRef.current) {
-          setSaveStatus('saved');
-        }
-      })
-      .catch(() => {
-        if (mountedRef.current && !isDeletingRef.current) {
-          setSaveStatus('idle');
-        }
-      });
-
-    return saveQueueRef.current;
-  }, []);
+    },
+    [allowsEmptyContent],
+  );
 
   const flushSave = useCallback(
     async (isClosing: boolean) => {
@@ -177,7 +182,7 @@ function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        void handleClose();
+        handleClose();
       }
     };
 
@@ -225,9 +230,16 @@ function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
       ? 'Сохранение…'
       : saveStatus === 'saved'
         ? 'Сохранено'
-        : text.trim().length > 0
+        : allowsEmptyContent || text.trim().length > 0
           ? 'Автосохранение…'
           : 'Пустая заметка не сохраняется';
+
+  const placeholder =
+    note?.type === 'photo'
+      ? 'Подпись к фото…'
+      : note?.type === 'voice'
+        ? 'Текстовая пометка (или диктовка с клавиатуры)…'
+        : 'Начните писать заметку…';
 
   return (
     <div
@@ -235,7 +247,7 @@ function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="note-editor-title"
-      onClick={() => void handleClose()}
+      onClick={handleClose}
     >
       <div
         className="flex h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:h-[78dvh] sm:rounded-3xl dark:border-slate-800 dark:bg-slate-900"
@@ -281,7 +293,7 @@ function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
 
             <button
               type="button"
-              onClick={() => void handleClose()}
+              onClick={handleClose}
               className="min-h-11 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition active:scale-95 dark:bg-sky-500 dark:text-slate-950"
             >
               Готово
@@ -299,7 +311,7 @@ function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
             autoFocus
             value={text}
             onChange={handleChange}
-            placeholder="Начните писать заметку…"
+            placeholder={placeholder}
             className="w-full flex-1 resize-none bg-transparent text-base leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
           />
         </div>

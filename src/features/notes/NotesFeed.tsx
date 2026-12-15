@@ -1,21 +1,23 @@
-import type { Note } from '../../types/note';
+import type { Note, NoteWithAttachment } from '../../types/note';
 import { NoteCard } from './NoteCard';
 
 interface NotesFeedProps {
-  notes: Note[];
+  items: NoteWithAttachment[];
   isLoading: boolean;
   searchQuery: string;
   onClearSearch: () => void;
   onOpenNote: (note: Note) => void;
+  onOpenPhoto: (item: NoteWithAttachment) => void;
   onDeleteNote: (id: string) => void;
 }
 
 export function NotesFeed({
-  notes,
+  items,
   isLoading,
   searchQuery,
   onClearSearch,
   onOpenNote,
+  onOpenPhoto,
   onDeleteNote,
 }: NotesFeedProps) {
   if (isLoading) {
@@ -30,7 +32,7 @@ export function NotesFeed({
 
   const hasSearch = searchQuery.trim().length > 0;
 
-  if (notes.length === 0 && hasSearch) {
+  if (items.length === 0 && hasSearch) {
     return (
       <div className="flex min-h-64 flex-col items-center justify-center rounded-3xl border border-dashed border-slate-300/90 bg-white/60 px-6 py-10 text-center dark:border-slate-800 dark:bg-slate-900/40">
         <p className="text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -50,7 +52,7 @@ export function NotesFeed({
     );
   }
 
-  if (notes.length === 0) {
+  if (items.length === 0) {
     return (
       <div className="flex min-h-64 flex-col items-center justify-center rounded-3xl border border-dashed border-slate-300/90 bg-white/60 px-6 py-10 text-center dark:border-slate-800 dark:bg-slate-900/40">
         <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-500/15 text-sky-600 dark:text-sky-400">
@@ -73,7 +75,7 @@ export function NotesFeed({
           Пока нет заметок
         </p>
         <p className="mt-1.5 max-w-xs text-sm text-slate-500 dark:text-slate-400">
-          Нажмите «Текст» внизу экрана, чтобы мгновенно сохранить первую заметку.
+          Нажмите «Текст», «Скан/Фото» или «Голос» внизу экрана, чтобы сохранить первую заметку.
         </p>
       </div>
     );
@@ -81,11 +83,12 @@ export function NotesFeed({
 
   return (
     <div className="space-y-2.5">
-      {notes.map((note) => (
+      {items.map((item) => (
         <NoteCard
-          key={note.id}
-          note={note}
-          onOpen={onOpenNote}
+          key={item.note.id}
+          item={item}
+          onOpenNote={onOpenNote}
+          onOpenPhoto={onOpenPhoto}
           onDelete={onDeleteNote}
         />
       ))}

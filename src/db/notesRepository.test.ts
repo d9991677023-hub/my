@@ -1,9 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from './database';
 import {
+  cleanupOrphanedAttachments,
   createNote,
+  createPhotoNote,
+  createVoiceNote,
   deleteNote,
   getActiveNotes,
+  getActiveNotesWithAttachments,
+  purgeNoteAttachments,
   restoreNote,
   updateNote,
 } from './notesRepository';
@@ -135,5 +140,60 @@ describe('notesRepository', () => {
     ]);
 
     expect(await deleteNote('missing-id')).toBeUndefined();
+  });
+
+  it('creates photo and voice notes with attachments, preserves attachments on Undo, and purges permanently', async () => {
+    const photoBlob = new Blob(['photo-bytes'], { type: 'image/jpeg' });
+    const thumbBlob = new Blob(['thumb-bytes'], { type: 'image/jpeg' });
+    const voiceBlob = new Blob(['voice-bytes'], { type: 'audio/mp4' });
+
+    const photoEntry = await createPhotoNote({
+      content: 'Чек из аптеки',
+      blob: photoBlob,
+      thumbnailBlob: thumbBlob,
+      createdAt: 5000,
+    });
+    const voiceEntry = await createVoiceNote({
+      content: 'Напоминание',
+      blob: voiceBlob,
+      mimeType: 'audio/mp4',
+      durationSec: 12,
+      createdAt: 6000,
+    });
+
+    const loaded = await getActiveNotesWithAttachments();
+    expect(loaded).toHaveLength(2);
+    expect(loaded[0].note.type).toBe('voice');
+    expect(loaded[0].attachment?.durationSec).toBe(12);
+    expect(loaded[0].attachment?.mimeType).toBe('audio/mp4');
+    expect(loaded[1].note.type).toBe('photo');
+    expect(loaded[1].attachment?.thumbnailBlob).not.toBeNull();
+
+    // Delete keeps attachment for Undo
+    const deletedPhoto = await deleteNote(photoEntry.note.id);
+    expect(deletedPhoto).toBeDefined();
+    expect(
+      await db.attachments.where('noteId').equals(photoEntry.note.id).count(),
+    ).toBe(1);
+
+    // Restore via Undo restores note with its attachment intact
+    await restoreNote(deletedPhoto!);
+    const afterUndo = await getActiveNotesWithAttachments();
+    expect(afterUndo).toHaveLength(2);
+    expect(afterUndo[1].attachment?.id).toBe(photoEntry.attachment?.id);
+
+    // Final purge removes attachments permanently
+    await deleteNote(photoEntry.note.id);
+    const purgedCount = await purgeNoteAttachments(photoEntry.note.id);
+    expect(purgedCount).toBe(1);
+    expect(
+      await db.attachments.where('noteId').equals(photoEntry.note.id).count(),
+    ).toBe(0);
+
+    // Orphan cleanup removes attachments whose notes no longer exist, keeping active ones
+    await deleteNote(voiceEntry.note.id);
+    const cleaned = await cleanupOrphanedAttachments();
+    expect(cleaned).toBe(1);
+    expect(await db.attachments.count()).toBe(0);
   });
 });

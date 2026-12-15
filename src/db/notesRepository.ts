@@ -1,4 +1,12 @@
-import type { CreateNoteInput, Note, UpdateNotePatch } from '../types/note';
+import type {
+  Attachment,
+  CreateNoteInput,
+  CreatePhotoNoteInput,
+  CreateVoiceNoteInput,
+  Note,
+  NoteWithAttachment,
+  UpdateNotePatch,
+} from '../types/note';
 import { db, type PocketScannerDB } from './database';
 
 export function generateId(): string {
@@ -30,6 +38,85 @@ export async function createNote(
 
   await database.notes.add(note);
   return note;
+}
+
+export async function createPhotoNote(
+  input: CreatePhotoNoteInput,
+  database: PocketScannerDB = db,
+): Promise<NoteWithAttachment> {
+  const now = input.createdAt ?? Date.now();
+  const note: Note = {
+    id: generateId(),
+    type: 'photo',
+    content: input.content ?? '',
+    tags: input.tags ? [...input.tags] : [],
+    pinned: input.pinned ?? false,
+    createdAt: now,
+    updatedAt: now,
+    archived: false,
+  };
+
+  const attachment: Attachment = {
+    id: generateId(),
+    noteId: note.id,
+    mimeType: input.mimeType ?? 'image/jpeg',
+    blob: input.blob,
+    thumbnailBlob: input.thumbnailBlob,
+    size: input.size ?? input.blob.size,
+    createdAt: now,
+  };
+
+  await database.transaction(
+    'rw',
+    database.notes,
+    database.attachments,
+    async () => {
+      await database.notes.add(note);
+      await database.attachments.add(attachment);
+    },
+  );
+
+  return { note, attachment };
+}
+
+export async function createVoiceNote(
+  input: CreateVoiceNoteInput,
+  database: PocketScannerDB = db,
+): Promise<NoteWithAttachment> {
+  const now = input.createdAt ?? Date.now();
+  const note: Note = {
+    id: generateId(),
+    type: 'voice',
+    content: input.content ?? '',
+    tags: input.tags ? [...input.tags] : [],
+    pinned: input.pinned ?? false,
+    createdAt: now,
+    updatedAt: now,
+    archived: false,
+  };
+
+  const attachment: Attachment = {
+    id: generateId(),
+    noteId: note.id,
+    mimeType: input.mimeType,
+    blob: input.blob,
+    thumbnailBlob: null,
+    size: input.size ?? input.blob.size,
+    durationSec: input.durationSec,
+    createdAt: now,
+  };
+
+  await database.transaction(
+    'rw',
+    database.notes,
+    database.attachments,
+    async () => {
+      await database.notes.add(note);
+      await database.attachments.add(attachment);
+    },
+  );
+
+  return { note, attachment };
 }
 
 export async function updateNote(
@@ -84,6 +171,39 @@ export async function restoreNote(
   return snapshot;
 }
 
+export async function purgeNoteAttachments(
+  noteId: string,
+  database: PocketScannerDB = db,
+): Promise<number> {
+  return database.attachments.where('noteId').equals(noteId).delete();
+}
+
+export async function cleanupOrphanedAttachments(
+  database: PocketScannerDB = db,
+): Promise<number> {
+  return database.transaction(
+    'rw',
+    database.notes,
+    database.attachments,
+    async () => {
+      const noteIds = new Set(
+        (await database.notes.toCollection().primaryKeys()) as string[],
+      );
+      const attachments = await database.attachments.toArray();
+      const orphanedIds = attachments
+        .filter((attachment) => !noteIds.has(attachment.noteId))
+        .map((attachment) => attachment.id);
+
+      if (orphanedIds.length === 0) {
+        return 0;
+      }
+
+      await database.attachments.bulkDelete(orphanedIds);
+      return orphanedIds.length;
+    },
+  );
+}
+
 export async function getActiveNotes(
   searchQuery?: string,
   database: PocketScannerDB = db,
@@ -109,5 +229,40 @@ export async function getActiveNotes(
 
   return notes.sort(
     (a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt - a.createdAt,
+  );
+}
+
+export async function getActiveNotesWithAttachments(
+  searchQuery?: string,
+  database: PocketScannerDB = db,
+): Promise<NoteWithAttachment[]> {
+  return database.transaction(
+    'r',
+    database.notes,
+    database.attachments,
+    async () => {
+      const notes = await getActiveNotes(searchQuery, database);
+      if (notes.length === 0) {
+        return [];
+      }
+
+      const noteIds = notes.map((note) => note.id);
+      const attachments = await database.attachments
+        .where('noteId')
+        .anyOf(noteIds)
+        .toArray();
+
+      const attachmentByNoteId = new Map<string, Attachment>();
+      for (const attachment of attachments) {
+        if (!attachmentByNoteId.has(attachment.noteId)) {
+          attachmentByNoteId.set(attachment.noteId, attachment);
+        }
+      }
+
+      return notes.map((note) => ({
+        note,
+        attachment: attachmentByNoteId.get(note.id) ?? null,
+      }));
+    },
   );
 }
