@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { StatusRow } from '../../components/StatusRow';
 import { formatBytes } from '../../utils/diagnostics';
 import type { AutoTagSettingsController } from '../settings/useAutoTagSettings';
+import { StorageBackupPanel } from './StorageBackupPanel';
 import type { DiagnosticsState } from './useDiagnostics';
 
 interface DiagnosticsSheetProps {
@@ -9,15 +10,19 @@ interface DiagnosticsSheetProps {
   onClose: () => void;
   diagnostics: DiagnosticsState;
   autoTagController: AutoTagSettingsController;
+  lastBackupAt: number | null;
+  onBackupCompleted: (timestamp: number) => void;
 }
 
-type SettingsTab = 'diagnostics' | 'autotags';
+type SettingsTab = 'diagnostics' | 'autotags' | 'storage';
 
 export function DiagnosticsSheet({
   open,
   onClose,
   diagnostics,
   autoTagController,
+  lastBackupAt,
+  onBackupCompleted,
 }: DiagnosticsSheetProps) {
   const {
     displayMode,
@@ -27,6 +32,7 @@ export function DiagnosticsSheet({
     updateCheck,
     checkForUpdates,
     verifyConnectivity,
+    refreshStorage,
   } = diagnostics;
 
   const { settings, setEnabled, addRule, removeRule, resetDefaults } =
@@ -114,6 +120,13 @@ export function DiagnosticsSheet({
       ? `Доступно: ${formatBytes(storage.availableBytes)} из ${formatBytes(storage.quotaBytes)} · Занято: ${formatBytes(storage.usageBytes)}`
       : 'Информация о квоте хранилища недоступна в текущем браузере';
 
+  const titleText =
+    activeTab === 'diagnostics'
+      ? 'Диагностика PWA'
+      : activeTab === 'autotags'
+        ? 'Настройки авто-тегов'
+        : 'Память и бэкап';
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-xs sm:items-center sm:p-4"
@@ -141,7 +154,7 @@ export function DiagnosticsSheet({
                   id="diagnostics-sheet-title"
                   className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-50"
                 >
-                  {activeTab === 'diagnostics' ? 'Диагностика PWA' : 'Настройки авто-тегов'}
+                  {titleText}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   Карманный сканер · v{__APP_VERSION__}
@@ -171,14 +184,14 @@ export function DiagnosticsSheet({
           <div
             role="tablist"
             aria-label="Разделы настроек"
-            className="mt-3 grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-100 p-1 dark:bg-slate-800/80"
+            className="mt-3 grid grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1 dark:bg-slate-800/80"
           >
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === 'diagnostics'}
               onClick={() => setActiveTab('diagnostics')}
-              className={`min-h-9 rounded-xl px-3 text-sm font-semibold transition ${
+              className={`min-h-9 rounded-xl px-2 text-xs font-semibold transition sm:text-sm ${
                 activeTab === 'diagnostics'
                   ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-50'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
@@ -191,13 +204,26 @@ export function DiagnosticsSheet({
               role="tab"
               aria-selected={activeTab === 'autotags'}
               onClick={() => setActiveTab('autotags')}
-              className={`min-h-9 rounded-xl px-3 text-sm font-semibold transition ${
+              className={`min-h-9 rounded-xl px-2 text-xs font-semibold transition sm:text-sm ${
                 activeTab === 'autotags'
                   ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-50'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
               }`}
             >
               Авто-теги
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'storage'}
+              onClick={() => setActiveTab('storage')}
+              className={`min-h-9 rounded-xl px-2 text-xs font-semibold transition sm:text-sm ${
+                activeTab === 'storage'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-50'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+              }`}
+            >
+              Память
             </button>
           </div>
         </header>
@@ -286,7 +312,7 @@ export function DiagnosticsSheet({
               ) : null}
             </footer>
           </>
-        ) : (
+        ) : activeTab === 'autotags' ? (
           <>
             <div className="flex-1 space-y-4 overflow-y-auto overscroll-y-contain p-4">
               <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900/90">
@@ -438,6 +464,14 @@ export function DiagnosticsSheet({
               </button>
             </footer>
           </>
+        ) : (
+          <StorageBackupPanel
+            storage={storage}
+            autoTagRules={settings.rules}
+            lastBackupAt={lastBackupAt}
+            onBackupCompleted={onBackupCompleted}
+            onRefreshStorage={refreshStorage}
+          />
         )}
       </div>
     </div>

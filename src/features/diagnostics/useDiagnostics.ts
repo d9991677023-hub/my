@@ -248,6 +248,7 @@ export function useDiagnostics() {
     updateCheck,
     checkForUpdates,
     verifyConnectivity,
+    refreshStorage,
   };
 }
 

@@ -240,6 +240,71 @@ export async function getActiveNotes(
   );
 }
 
+export interface DatabaseStats {
+  totalNotes: number;
+  textCount: number;
+  photoCount: number;
+  voiceCount: number;
+  attachmentsCount: number;
+  attachmentsBytes: number;
+}
+
+export async function getDatabaseStats(
+  database: PocketScannerDB = db,
+): Promise<DatabaseStats> {
+  return database.transaction(
+    'r',
+    database.notes,
+    database.attachments,
+    async () => {
+      const notes = await database.notes.toArray();
+      const attachments = await database.attachments.toArray();
+
+      let textCount = 0;
+      let photoCount = 0;
+      let voiceCount = 0;
+
+      for (const note of notes) {
+        if (note.type === 'photo') {
+          photoCount += 1;
+        } else if (note.type === 'voice') {
+          voiceCount += 1;
+        } else {
+          textCount += 1;
+        }
+      }
+
+      let attachmentsBytes = 0;
+      for (const attachment of attachments) {
+        attachmentsBytes += attachment.size;
+      }
+
+      return {
+        totalNotes: notes.length,
+        textCount,
+        photoCount,
+        voiceCount,
+        attachmentsCount: attachments.length,
+        attachmentsBytes,
+      };
+    },
+  );
+}
+
+export async function clearAllData(
+  database: PocketScannerDB = db,
+): Promise<void> {
+  await database.transaction(
+    'rw',
+    database.notes,
+    database.attachments,
+    async () => {
+      await database.notes.clear();
+      await database.attachments.clear();
+    },
+  );
+}
+
 export async function getActiveNotesWithAttachments(
   searchQuery?: string,
   database: PocketScannerDB = db,

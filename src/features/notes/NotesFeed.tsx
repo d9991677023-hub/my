@@ -11,6 +11,8 @@ interface NotesFeedProps {
   onOpenPhoto: (item: NoteWithAttachment) => void;
   onTogglePin: (note: Note) => void;
   onSelectTag: (tag: string) => void;
+  onCopyMarkdown: (item: NoteWithAttachment) => void;
+  onShareNote: (item: NoteWithAttachment) => void;
   onDeleteNote: (id: string) => void;
 }
 
@@ -24,6 +26,8 @@ export function NotesFeed({
   onOpenPhoto,
   onTogglePin,
   onSelectTag,
+  onCopyMarkdown,
+  onShareNote,
   onDeleteNote,
 }: NotesFeedProps) {
   if (isLoading) {
@@ -112,6 +116,8 @@ export function NotesFeed({
               onOpenPhoto={onOpenPhoto}
               onTogglePin={onTogglePin}
               onSelectTag={onSelectTag}
+              onCopyMarkdown={onCopyMarkdown}
+              onShareNote={onShareNote}
               onDelete={onDeleteNote}
             />
           ))}
@@ -134,6 +140,8 @@ export function NotesFeed({
           onOpenPhoto={onOpenPhoto}
           onTogglePin={onTogglePin}
           onSelectTag={onSelectTag}
+          onCopyMarkdown={onCopyMarkdown}
+          onShareNote={onShareNote}
           onDelete={onDeleteNote}
         />
       ))}

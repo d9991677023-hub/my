@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import type { Note, NoteWithAttachment } from '../../types/note';
 import { formatDuration } from '../../utils/audioRecorder';
 import { formatBytes } from '../../utils/diagnostics';
@@ -11,6 +12,8 @@ interface NoteCardProps {
   onOpenPhoto: (item: NoteWithAttachment) => void;
   onTogglePin: (note: Note) => void;
   onSelectTag: (tag: string) => void;
+  onCopyMarkdown: (item: NoteWithAttachment) => void;
+  onShareNote: (item: NoteWithAttachment) => void;
   onDelete: (id: string) => void;
 }
 
@@ -21,9 +24,13 @@ export function NoteCard({
   onOpenPhoto,
   onTogglePin,
   onSelectTag,
+  onCopyMarkdown,
+  onShareNote,
   onDelete,
 }: NoteCardProps) {
   const { note, attachment } = item;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   const thumbnailUrl = useObjectUrl(
     note.type === 'photo'
@@ -33,6 +40,31 @@ export function NoteCard({
   const audioUrl = useObjectUrl(
     note.type === 'voice' ? (attachment?.blob ?? null) : null,
   );
+
+  useEffect(() => {
+    if (!menuOpen) {
+      return;
+    }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
 
   const selectedTagSet = new Set(selectedTags);
 
@@ -200,7 +232,7 @@ export function NoteCard({
           onClick={() => onTogglePin(note)}
           aria-pressed={note.pinned}
           aria-label={note.pinned ? 'Открепить заметку' : 'Закрепить заметку'}
-          className={`inline-flex h-10 w-10 items-center justify-center rounded-xl transition active:scale-95 ${
+          className={`inline-flex h-9 w-9 items-center justify-center rounded-xl transition active:scale-95 ${
             note.pinned
               ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
               : 'text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-300'
@@ -222,11 +254,68 @@ export function NoteCard({
           </svg>
         </button>
 
+        <div ref={menuRef} className="relative">
+          <button
+            type="button"
+            onClick={() => setMenuOpen((prev) => !prev)}
+            aria-expanded={menuOpen}
+            aria-haspopup="menu"
+            aria-label="Экспорт заметки"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 active:scale-95 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.8}
+              className="h-4.5 w-4.5"
+              aria-hidden="true"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M9 8.25H7.5a2.25 2.25 0 0 0-2.25 2.25v9a2.25 2.25 0 0 0 2.25 2.25h9a2.25 2.25 0 0 0 2.25-2.25v-9a2.25 2.25 0 0 0-2.25-2.25H15m0-3-3-3m0 0-3 3m3-3V15"
+              />
+            </svg>
+          </button>
+
+          {menuOpen ? (
+            <div
+              role="menu"
+              aria-label="Действия экспорта заметки"
+              className="absolute right-0 bottom-[calc(100%+0.375rem)] z-20 flex w-48 flex-col gap-1 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onCopyMarkdown(item);
+                }}
+                className="flex min-h-10 items-center rounded-xl px-3 py-1.5 text-left text-xs font-semibold text-slate-800 transition hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-800"
+              >
+                Копировать Markdown
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onShareNote(item);
+                }}
+                className="flex min-h-10 items-center rounded-xl px-3 py-1.5 text-left text-xs font-semibold text-slate-800 transition hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-800"
+              >
+                Поделиться
+              </button>
+            </div>
+          ) : null}
+        </div>
+
         <button
           type="button"
           onClick={() => onDelete(note.id)}
           aria-label="Удалить заметку"
-          className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 active:scale-95 dark:text-slate-500 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
+          className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 active:scale-95 dark:text-slate-500 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
         >
           <svg
             viewBox="0 0 24 24"

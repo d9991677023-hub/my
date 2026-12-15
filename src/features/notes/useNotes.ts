@@ -31,6 +31,7 @@ export function useNotes(filterOptions: NotesFilterOptions) {
 
   return {
     items,
+    totalNotesCount: allItems?.length ?? 0,
     availableTags,
     isLoading: allItems === undefined,
   };

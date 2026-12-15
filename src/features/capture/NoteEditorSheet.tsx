@@ -5,35 +5,43 @@ import {
   generateId,
   updateNote,
 } from '../../db/notesRepository';
-import type { Note, NoteType } from '../../types/note';
+import type { Attachment, Note, NoteType } from '../../types/note';
 import {
   computeNoteTagDetails,
   type AutoTagSettings,
 } from '../../utils/autoTagger';
+import { copyTextToClipboard, shareSingleNote } from '../../utils/fileDelivery';
 import { formatNoteDate } from '../../utils/formatDate';
+import { serializeNoteToMarkdown } from '../../utils/markdownExport';
 
 interface NoteEditorSheetProps {
   open: boolean;
   note: Note | null;
+  attachment?: Attachment | null;
   autoTagSettings: AutoTagSettings;
   onClose: () => void;
   onDelete: (id: string) => Promise<void> | void;
+  onNotify: (message: string) => void;
 }
 
 interface NoteEditorBodyProps {
   note: Note | null;
+  attachment: Attachment | null;
   autoTagSettings: AutoTagSettings;
   onClose: () => void;
   onDelete: (id: string) => Promise<void> | void;
+  onNotify: (message: string) => void;
 }
 
 const AUTOSAVE_DEBOUNCE_MS = 300;
 
 function NoteEditorBody({
   note,
+  attachment,
   autoTagSettings,
   onClose,
   onDelete,
+  onNotify,
 }: NoteEditorBodyProps) {
   const noteType: NoteType = note?.type ?? 'text';
   const allowsEmptyContent = noteType === 'photo' || noteType === 'voice';
@@ -336,6 +344,48 @@ function NoteEditorBody({
   });
   const autoTagSet = new Set(tagDetails.autoTags);
 
+  const buildSnapshotForExport = (): Note => {
+    const now = Date.now();
+    return {
+      id: noteIdRef.current ?? note?.id ?? generateId(),
+      type: noteType,
+      content: allowsEmptyContent ? latestTextRef.current.trim() : latestTextRef.current,
+      tags: tagDetails.tags,
+      dismissedTags: dismissedTagsRef.current,
+      pinned: pinnedRef.current,
+      createdAt: note?.createdAt ?? now,
+      updatedAt: now,
+      archived: note?.archived ?? false,
+    };
+  };
+
+  const canExport = allowsEmptyContent || text.trim().length > 0 || Boolean(attachment);
+
+  const handleCopyMarkdown = async () => {
+    if (!canExport) {
+      return;
+    }
+    await flushSave(false);
+    const markdown = serializeNoteToMarkdown(buildSnapshotForExport(), {
+      attachment,
+    });
+    const copied = await copyTextToClipboard(markdown);
+    onNotify(copied ? 'Скопировано' : 'Не удалось скопировать');
+  };
+
+  const handleShare = async () => {
+    if (!canExport) {
+      return;
+    }
+    await flushSave(false);
+    const result = await shareSingleNote(buildSnapshotForExport(), attachment);
+    if (result === 'copied') {
+      onNotify('Скопировано');
+    } else if (result === 'failed') {
+      onNotify('Не удалось поделиться заметкой');
+    }
+  };
+
   const statusText =
     saveStatus === 'saving'
       ? 'Сохранение…'
@@ -473,7 +523,7 @@ function NoteEditorBody({
           </div>
         ) : null}
 
-        <div className="flex flex-1 flex-col p-4 pb-[max(env(safe-area-inset-bottom),1rem)]">
+        <div className="flex flex-1 flex-col p-4">
           <label htmlFor="note-editor-textarea" className="sr-only">
             Текст заметки
           </label>
@@ -487,6 +537,25 @@ function NoteEditorBody({
             className="w-full flex-1 resize-none bg-transparent text-base leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
           />
         </div>
+
+        <footer className="grid shrink-0 grid-cols-2 gap-2 border-t border-slate-200/80 px-4 pt-2.5 pb-[max(env(safe-area-inset-bottom),0.75rem)] dark:border-slate-800">
+          <button
+            type="button"
+            disabled={!canExport}
+            onClick={() => void handleCopyMarkdown()}
+            className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          >
+            Копировать Markdown
+          </button>
+          <button
+            type="button"
+            disabled={!canExport}
+            onClick={() => void handleShare()}
+            className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          >
+            Поделиться
+          </button>
+        </footer>
       </div>
     </div>
   );
@@ -495,9 +564,11 @@ function NoteEditorBody({
 export function NoteEditorSheet({
   open,
   note,
+  attachment = null,
   autoTagSettings,
   onClose,
   onDelete,
+  onNotify,
 }: NoteEditorSheetProps) {
   if (!open) {
     return null;
@@ -507,9 +578,11 @@ export function NoteEditorSheet({
     <NoteEditorBody
       key={note?.id ?? 'new'}
       note={note}
+      attachment={attachment}
       autoTagSettings={autoTagSettings}
       onClose={onClose}
       onDelete={onDelete}
+      onNotify={onNotify}
     />
   );
 }

@@ -138,7 +138,13 @@ describe('App integration', () => {
     expect(screen.queryByText('#квартира')).not.toBeInTheDocument();
   });
 
-  it('creates text note with hashtags and auto-tags, keeps dismissed auto-tag suppressed, and supports Undo', async () => {
+  it('creates text note with hashtags and auto-tags, copies Markdown, and supports Undo', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+
     render(<App />);
     await screen.findByText('Пока нет заметок');
 
@@ -166,6 +172,18 @@ describe('App integration', () => {
     });
     expect(screen.queryByText('#чек')).not.toBeInTheDocument();
 
+    // Copy Markdown from editor
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Копировать Markdown' }),
+      );
+    });
+    expect(await screen.findByText('Скопировано')).toBeInTheDocument();
+    expect(writeTextMock).toHaveBeenCalledTimes(1);
+    expect(writeTextMock.mock.calls[0][0]).toContain(
+      'Оплатил чек #стройка на 500 руб',
+    );
+
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Готово' }));
     });
@@ -174,29 +192,31 @@ describe('App integration', () => {
       await screen.findByText('Оплатил чек #стройка на 500 руб'),
     ).toBeInTheDocument();
 
-    // Filter using resettable empty state
-    fireEvent.change(screen.getByPlaceholderText('Поиск заметок и #тегов…'), {
-      target: { value: 'несуществующее' },
-    });
-    expect(await screen.findByText('Ничего не найдено')).toBeInTheDocument();
+    // Backup reminder dot appears because DB has notes and backup was never done
+    expect(screen.getByTestId('backup-reminder-dot')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Сбросить фильтры' }));
+    // Open Storage & Backup tab and verify stats + 2-step clear all data
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Диагностика' }));
+    });
+    fireEvent.click(screen.getByRole('tab', { name: 'Память' }));
+    expect(await screen.findByText('Бэкап ещё не делался')).toBeInTheDocument();
+    expect(await screen.findByText(/Всего заметок:/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Очистить все данные' }));
     expect(
-      await screen.findByText('Оплатил чек #стройка на 500 руб'),
+      screen.getByText(/Удалить все заметки, фото и голосовые записи/i),
     ).toBeInTheDocument();
-
-    // Delete & Undo
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Удалить заметку' }));
-    });
-    expect(await screen.findByText('Заметка удалена')).toBeInTheDocument();
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Отменить' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Да, удалить всё' }));
     });
     expect(
-      await screen.findByText('Оплатил чек #стройка на 500 руб'),
+      await screen.findByText('Все заметки и медиафайлы удалены.'),
     ).toBeInTheDocument();
+    expect(await db.notes.count()).toBe(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Закрыть диагностику' }));
+    expect(await screen.findByText('Пока нет заметок')).toBeInTheDocument();
   });
 
   it('pins notes with section header, filters by type and card tag click, and handles photo/voice Undo', async () => {

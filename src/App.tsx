@@ -19,9 +19,17 @@ import { PhotoLightbox } from './features/notes/PhotoLightbox';
 import { useNotes } from './features/notes/useNotes';
 import { useAutoTagSettings } from './features/settings/useAutoTagSettings';
 import type { Note, NoteWithAttachment } from './types/note';
+import {
+  isBackupOverdue,
+  loadLastBackupAt,
+  saveLastBackupAt,
+} from './utils/backupStatus';
+import { copyTextToClipboard, shareSingleNote } from './utils/fileDelivery';
 import type { TypeFilter } from './utils/filterNotes';
+import { serializeNoteToMarkdown } from './utils/markdownExport';
 
 const UNDO_TIMEOUT_MS = 5000;
+const INFO_TOAST_TIMEOUT_MS = 2500;
 
 const TYPE_FILTER_OPTIONS: ReadonlyArray<{
   value: TypeFilter;
@@ -41,8 +49,11 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [lastBackupAt, setLastBackupAt] = useState<number | null>(() =>
+    loadLastBackupAt(),
+  );
 
-  const { items, availableTags, isLoading } = useNotes({
+  const { items, totalNotesCount, availableTags, isLoading } = useNotes({
     searchQuery,
     typeFilter,
     selectedTags,
@@ -57,8 +68,11 @@ export function App() {
   const [lightboxNoteId, setLightboxNoteId] = useState<string | null>(null);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [deletedNote, setDeletedNote] = useState<Note | null>(null);
+  const [infoToast, setInfoToast] = useState<string | null>(null);
+
   const deletedNoteRef = useRef<Note | null>(null);
   const undoTimerRef = useRef<number | null>(null);
+  const infoTimerRef = useRef<number | null>(null);
 
   const clearUndoTimer = useCallback(() => {
     if (undoTimerRef.current !== null) {
@@ -67,6 +81,25 @@ export function App() {
     }
   }, []);
 
+  const clearInfoTimer = useCallback(() => {
+    if (infoTimerRef.current !== null) {
+      window.clearTimeout(infoTimerRef.current);
+      infoTimerRef.current = null;
+    }
+  }, []);
+
+  const showInfoToast = useCallback(
+    (message: string) => {
+      clearInfoTimer();
+      setInfoToast(message);
+      infoTimerRef.current = window.setTimeout(() => {
+        infoTimerRef.current = null;
+        setInfoToast(null);
+      }, INFO_TOAST_TIMEOUT_MS);
+    },
+    [clearInfoTimer],
+  );
+
   useEffect(() => {
     void cleanupOrphanedAttachments();
   }, []);
@@ -74,8 +107,9 @@ export function App() {
   useEffect(() => {
     return () => {
       clearUndoTimer();
+      clearInfoTimer();
     };
-  }, [clearUndoTimer]);
+  }, [clearInfoTimer, clearUndoTimer]);
 
   const handleOpenNewNote = useCallback(() => {
     setEditorState({ open: true, note: null });
@@ -107,6 +141,34 @@ export function App() {
     setSearchQuery('');
     setTypeFilter('all');
     setSelectedTags([]);
+  }, []);
+
+  const handleCopyMarkdown = useCallback(
+    async (item: NoteWithAttachment) => {
+      const markdown = serializeNoteToMarkdown(item.note, {
+        attachment: item.attachment,
+      });
+      const copied = await copyTextToClipboard(markdown);
+      showInfoToast(copied ? 'Скопировано' : 'Не удалось скопировать');
+    },
+    [showInfoToast],
+  );
+
+  const handleShareNote = useCallback(
+    async (item: NoteWithAttachment) => {
+      const result = await shareSingleNote(item.note, item.attachment);
+      if (result === 'copied') {
+        showInfoToast('Скопировано');
+      } else if (result === 'failed') {
+        showInfoToast('Не удалось поделиться заметкой');
+      }
+    },
+    [showInfoToast],
+  );
+
+  const handleBackupCompleted = useCallback((timestamp: number) => {
+    const saved = saveLastBackupAt(timestamp);
+    setLastBackupAt(saved);
   }, []);
 
   const handleDeleteNote = useCallback(
@@ -158,6 +220,12 @@ export function App() {
       ? (items.find((entry) => entry.note.id === lightboxNoteId) ?? null)
       : null;
 
+  const editorAttachment =
+    editorState.note !== null
+      ? (items.find((entry) => entry.note.id === editorState.note?.id)
+          ?.attachment ?? null)
+      : null;
+
   const tagChips = useMemo(() => {
     const seen = new Set(availableTags.map((entry) => entry.tag));
     const list = availableTags.map((entry) => entry.tag);
@@ -173,6 +241,9 @@ export function App() {
     searchQuery.trim().length > 0 ||
     typeFilter !== 'all' ||
     selectedTags.length > 0;
+
+  const showBackupReminderDot =
+    totalNotesCount > 0 && isBackupOverdue(lastBackupAt);
 
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
@@ -234,7 +305,11 @@ export function App() {
               type="button"
               onClick={() => setDiagnosticsOpen(true)}
               aria-label="Диагностика"
-              title="Настройки и диагностика"
+              title={
+                showBackupReminderDot
+                  ? 'Настройки, память и бэкап (рекомендуется резервная копия)'
+                  : 'Настройки, память и диагностика'
+              }
               className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-slate-200 bg-white text-slate-700 shadow-xs transition hover:bg-slate-100 active:scale-95 dark:border-slate-800 dark:bg-slate-800/90 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <svg
@@ -262,6 +337,13 @@ export function App() {
                 }`}
                 aria-hidden="true"
               />
+              {showBackupReminderDot ? (
+                <span
+                  data-testid="backup-reminder-dot"
+                  className="absolute bottom-2 left-2 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-white dark:ring-slate-800"
+                  aria-hidden="true"
+                />
+              ) : null}
             </button>
           </div>
 
@@ -331,6 +413,8 @@ export function App() {
             onOpenPhoto={handleOpenPhoto}
             onTogglePin={(note) => void handleTogglePin(note)}
             onSelectTag={handleToggleTag}
+            onCopyMarkdown={(item) => void handleCopyMarkdown(item)}
+            onShareNote={(item) => void handleShareNote(item)}
             onDeleteNote={(id) => void handleDeleteNote(id)}
           />
         </div>
@@ -342,6 +426,18 @@ export function App() {
         onStartVoiceRecording={voiceRecorder.startRecording}
       />
 
+      {infoToast ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed inset-x-0 bottom-[calc(max(env(safe-area-inset-bottom),0.75rem)+5.25rem)] z-50 flex justify-center px-4"
+        >
+          <div className="rounded-full bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-lg ring-1 ring-white/10 dark:bg-slate-800">
+            {infoToast}
+          </div>
+        </div>
+      ) : null}
+
       <UndoToast
         visible={deletedNote !== null}
         message="Заметка удалена"
@@ -351,9 +447,11 @@ export function App() {
       <NoteEditorSheet
         open={editorState.open}
         note={editorState.note}
+        attachment={editorAttachment}
         autoTagSettings={autoTagController.settings}
         onClose={handleCloseEditor}
         onDelete={handleDeleteNote}
+        onNotify={showInfoToast}
       />
 
       <PhotoPreviewSheet
@@ -375,6 +473,8 @@ export function App() {
         onClose={() => setDiagnosticsOpen(false)}
         diagnostics={diagnostics}
         autoTagController={autoTagController}
+        lastBackupAt={lastBackupAt}
+        onBackupCompleted={handleBackupCompleted}
       />
     </div>
   );
