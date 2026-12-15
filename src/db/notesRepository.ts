@@ -30,6 +30,7 @@ export async function createNote(
     type: input.type ?? 'text',
     content: input.content,
     tags: input.tags ? [...input.tags] : [],
+    dismissedTags: input.dismissedTags ? [...input.dismissedTags] : undefined,
     pinned: input.pinned ?? false,
     createdAt: now,
     updatedAt: input.updatedAt ?? now,
@@ -50,6 +51,7 @@ export async function createPhotoNote(
     type: 'photo',
     content: input.content ?? '',
     tags: input.tags ? [...input.tags] : [],
+    dismissedTags: input.dismissedTags ? [...input.dismissedTags] : undefined,
     pinned: input.pinned ?? false,
     createdAt: now,
     updatedAt: now,
@@ -89,6 +91,7 @@ export async function createVoiceNote(
     type: 'voice',
     content: input.content ?? '',
     tags: input.tags ? [...input.tags] : [],
+    dismissedTags: input.dismissedTags ? [...input.dismissedTags] : undefined,
     pinned: input.pinned ?? false,
     createdAt: now,
     updatedAt: now,
@@ -136,6 +139,10 @@ export async function updateNote(
       id: existing.id,
       createdAt: existing.createdAt,
       tags: patch.tags ? [...patch.tags] : existing.tags,
+      dismissedTags:
+        patch.dismissedTags !== undefined
+          ? [...patch.dismissedTags]
+          : existing.dismissedTags,
       updatedAt: patch.updatedAt ?? Date.now(),
     };
 
@@ -166,6 +173,7 @@ export async function restoreNote(
   const snapshot: Note = {
     ...note,
     tags: [...note.tags],
+    dismissedTags: note.dismissedTags ? [...note.dismissedTags] : undefined,
   };
   await database.notes.put(snapshot);
   return snapshot;

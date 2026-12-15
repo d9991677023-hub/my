@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { UndoToast } from './components/UndoToast';
 import {
   cleanupOrphanedAttachments,
   deleteNote,
   purgeNoteAttachments,
   restoreNote,
+  updateNote,
 } from './db/notesRepository';
 import { CaptureBar } from './features/capture/CaptureBar';
 import { NoteEditorSheet } from './features/capture/NoteEditorSheet';
@@ -16,15 +17,36 @@ import { useDiagnostics } from './features/diagnostics/useDiagnostics';
 import { NotesFeed } from './features/notes/NotesFeed';
 import { PhotoLightbox } from './features/notes/PhotoLightbox';
 import { useNotes } from './features/notes/useNotes';
+import { useAutoTagSettings } from './features/settings/useAutoTagSettings';
 import type { Note, NoteWithAttachment } from './types/note';
+import type { TypeFilter } from './utils/filterNotes';
 
 const UNDO_TIMEOUT_MS = 5000;
 
+const TYPE_FILTER_OPTIONS: ReadonlyArray<{
+  value: TypeFilter;
+  label: string;
+}> = [
+  { value: 'all', label: 'Все' },
+  { value: 'text', label: 'Текст' },
+  { value: 'photo', label: 'Фото' },
+  { value: 'voice', label: 'Голос' },
+];
+
 export function App() {
   const diagnostics = useDiagnostics();
-  const voiceRecorder = useVoiceRecorder();
+  const autoTagController = useAutoTagSettings();
+  const voiceRecorder = useVoiceRecorder(autoTagController.settings);
+
   const [searchQuery, setSearchQuery] = useState('');
-  const { items, isLoading } = useNotes(searchQuery);
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+
+  const { items, availableTags, isLoading } = useNotes({
+    searchQuery,
+    typeFilter,
+    selectedTags,
+  });
 
   const [editorState, setEditorState] = useState<{
     open: boolean;
@@ -69,6 +91,22 @@ export function App() {
 
   const handleOpenPhoto = useCallback((item: NoteWithAttachment) => {
     setLightboxNoteId(item.note.id);
+  }, []);
+
+  const handleTogglePin = useCallback(async (note: Note) => {
+    await updateNote(note.id, { pinned: !note.pinned });
+  }, []);
+
+  const handleToggleTag = useCallback((tag: string) => {
+    setSelectedTags((prev) =>
+      prev.includes(tag) ? prev.filter((item) => item !== tag) : [...prev, tag],
+    );
+  }, []);
+
+  const handleResetFilters = useCallback(() => {
+    setSearchQuery('');
+    setTypeFilter('all');
+    setSelectedTags([]);
   }, []);
 
   const handleDeleteNote = useCallback(
@@ -120,94 +158,164 @@ export function App() {
       ? (items.find((entry) => entry.note.id === lightboxNoteId) ?? null)
       : null;
 
+  const tagChips = useMemo(() => {
+    const seen = new Set(availableTags.map((entry) => entry.tag));
+    const list = availableTags.map((entry) => entry.tag);
+    for (const tag of selectedTags) {
+      if (!seen.has(tag)) {
+        list.unshift(tag);
+      }
+    }
+    return list;
+  }, [availableTags, selectedTags]);
+
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 ||
+    typeFilter !== 'all' ||
+    selectedTags.length > 0;
+
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      <header className="shrink-0 border-b border-slate-200/80 bg-white/95 px-3 pt-[max(env(safe-area-inset-top),0.5rem)] pb-2.5 backdrop-blur-xs dark:border-slate-800 dark:bg-slate-900/95">
-        <div className="mx-auto flex max-w-md items-center gap-2">
-          <div className="relative flex-1">
-            <label htmlFor="notes-search-input" className="sr-only">
-              Поиск по заметкам
-            </label>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.8}
-              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
-              aria-hidden="true"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z"
-              />
-            </svg>
-            <input
-              id="notes-search-input"
-              type="search"
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Поиск заметок…"
-              className="h-11 w-full rounded-2xl border border-slate-200 bg-slate-100/80 pr-9 pl-9 text-base text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-slate-800/80 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-400 dark:focus:bg-slate-800"
-            />
-            {searchQuery ? (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Очистить поиск"
-                className="absolute top-1/2 right-1.5 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+      <header className="shrink-0 border-b border-slate-200/80 bg-white/95 px-3 pt-[max(env(safe-area-inset-top),0.5rem)] pb-2 backdrop-blur-xs dark:border-slate-800 dark:bg-slate-900/95">
+        <div className="mx-auto max-w-md space-y-2">
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <label htmlFor="notes-search-input" className="sr-only">
+                Поиск по заметкам
+              </label>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.8}
+                className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+                aria-hidden="true"
               >
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={2}
-                  className="h-4 w-4"
-                  aria-hidden="true"
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z"
+                />
+              </svg>
+              <input
+                id="notes-search-input"
+                type="search"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder="Поиск заметок и #тегов…"
+                className="h-11 w-full rounded-2xl border border-slate-200 bg-slate-100/80 pr-9 pl-9 text-base text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-slate-800/80 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-400 dark:focus:bg-slate-800"
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Очистить поиск"
+                  className="absolute top-1/2 right-1.5 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
                 >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M6 18 18 6M6 6l12 12"
-                  />
-                </svg>
-              </button>
-            ) : null}
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                    className="h-4 w-4"
+                    aria-hidden="true"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M6 18 18 6M6 6l12 12"
+                    />
+                  </svg>
+                </button>
+              ) : null}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setDiagnosticsOpen(true)}
+              aria-label="Диагностика"
+              title="Настройки и диагностика"
+              className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-slate-200 bg-white text-slate-700 shadow-xs transition hover:bg-slate-100 active:scale-95 dark:border-slate-800 dark:bg-slate-800/90 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.8}
+                className="h-5 w-5"
+                aria-hidden="true"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 0 1 0 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 0 1 0-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28Z"
+                />
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"
+                />
+              </svg>
+              <span
+                className={`absolute top-2 right-2 h-2 w-2 rounded-full ring-2 ring-white dark:ring-slate-800 ${
+                  diagnostics.isOnline ? 'bg-emerald-500' : 'bg-rose-500'
+                }`}
+                aria-hidden="true"
+              />
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setDiagnosticsOpen(true)}
-            aria-label="Диагностика"
-            title="Диагностика PWA"
-            className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-slate-200 bg-white text-slate-700 shadow-xs transition hover:bg-slate-100 active:scale-95 dark:border-slate-800 dark:bg-slate-800/90 dark:text-slate-200 dark:hover:bg-slate-800"
+          <div
+            role="group"
+            aria-label="Фильтр по типу заметок"
+            className="grid grid-cols-4 gap-1.5"
           >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.8}
-              className="h-5 w-5"
-              aria-hidden="true"
+            {TYPE_FILTER_OPTIONS.map((option) => {
+              const active = typeFilter === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setTypeFilter(option.value)}
+                  className={`min-h-8 rounded-xl px-2 text-xs font-semibold transition active:scale-95 ${
+                    active
+                      ? 'bg-slate-900 text-white dark:bg-sky-500 dark:text-slate-950'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {tagChips.length > 0 ? (
+            <div
+              role="group"
+              aria-label="Фильтр по тегам"
+              className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
             >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 0 1 0 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 0 1 0-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28Z"
-              />
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"
-              />
-            </svg>
-            <span
-              className={`absolute top-2 right-2 h-2 w-2 rounded-full ring-2 ring-white dark:ring-slate-800 ${
-                diagnostics.isOnline ? 'bg-emerald-500' : 'bg-rose-500'
-              }`}
-              aria-hidden="true"
-            />
-          </button>
+              {tagChips.map((tag) => {
+                const active = selectedTags.includes(tag);
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => handleToggleTag(tag)}
+                    className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold transition active:scale-95 ${
+                      active
+                        ? 'bg-sky-600 text-white dark:bg-sky-400 dark:text-slate-950'
+                        : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    #{tag}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
         </div>
       </header>
 
@@ -216,10 +324,13 @@ export function App() {
           <NotesFeed
             items={items}
             isLoading={isLoading}
-            searchQuery={searchQuery}
-            onClearSearch={() => setSearchQuery('')}
+            hasActiveFilters={hasActiveFilters}
+            selectedTags={selectedTags}
+            onResetFilters={handleResetFilters}
             onOpenNote={handleOpenNote}
             onOpenPhoto={handleOpenPhoto}
+            onTogglePin={(note) => void handleTogglePin(note)}
+            onSelectTag={handleToggleTag}
             onDeleteNote={(id) => void handleDeleteNote(id)}
           />
         </div>
@@ -240,12 +351,14 @@ export function App() {
       <NoteEditorSheet
         open={editorState.open}
         note={editorState.note}
+        autoTagSettings={autoTagController.settings}
         onClose={handleCloseEditor}
         onDelete={handleDeleteNote}
       />
 
       <PhotoPreviewSheet
         file={pendingPhotoFile}
+        autoTagSettings={autoTagController.settings}
         onClose={() => setPendingPhotoFile(null)}
       />
 
@@ -261,6 +374,7 @@ export function App() {
         open={diagnosticsOpen}
         onClose={() => setDiagnosticsOpen(false)}
         diagnostics={diagnostics}
+        autoTagController={autoTagController}
       />
     </div>
   );

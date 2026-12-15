@@ -4,20 +4,26 @@ import { NoteCard } from './NoteCard';
 interface NotesFeedProps {
   items: NoteWithAttachment[];
   isLoading: boolean;
-  searchQuery: string;
-  onClearSearch: () => void;
+  hasActiveFilters: boolean;
+  selectedTags: string[];
+  onResetFilters: () => void;
   onOpenNote: (note: Note) => void;
   onOpenPhoto: (item: NoteWithAttachment) => void;
+  onTogglePin: (note: Note) => void;
+  onSelectTag: (tag: string) => void;
   onDeleteNote: (id: string) => void;
 }
 
 export function NotesFeed({
   items,
   isLoading,
-  searchQuery,
-  onClearSearch,
+  hasActiveFilters,
+  selectedTags,
+  onResetFilters,
   onOpenNote,
   onOpenPhoto,
+  onTogglePin,
+  onSelectTag,
   onDeleteNote,
 }: NotesFeedProps) {
   if (isLoading) {
@@ -30,23 +36,21 @@ export function NotesFeed({
     );
   }
 
-  const hasSearch = searchQuery.trim().length > 0;
-
-  if (items.length === 0 && hasSearch) {
+  if (items.length === 0 && hasActiveFilters) {
     return (
       <div className="flex min-h-64 flex-col items-center justify-center rounded-3xl border border-dashed border-slate-300/90 bg-white/60 px-6 py-10 text-center dark:border-slate-800 dark:bg-slate-900/40">
         <p className="text-base font-semibold text-slate-900 dark:text-slate-100">
           Ничего не найдено
         </p>
         <p className="mt-1.5 max-w-xs text-sm text-slate-500 dark:text-slate-400">
-          По запросу «{searchQuery.trim()}» заметок не обнаружено.
+          По текущему запросу и фильтрам заметок не обнаружено.
         </p>
         <button
           type="button"
-          onClick={onClearSearch}
+          onClick={onResetFilters}
           className="mt-4 min-h-11 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition active:scale-95 dark:bg-sky-500 dark:text-slate-950"
         >
-          Сбросить поиск
+          Сбросить фильтры
         </button>
       </div>
     );
@@ -81,14 +85,55 @@ export function NotesFeed({
     );
   }
 
+  const pinnedItems = items.filter((item) => item.note.pinned);
+  const regularItems = items.filter((item) => !item.note.pinned);
+
   return (
     <div className="space-y-2.5">
-      {items.map((item) => (
+      {pinnedItems.length > 0 ? (
+        <div className="space-y-2.5">
+          <p className="flex items-center gap-1.5 px-1 text-xs font-semibold tracking-wide text-amber-700 uppercase dark:text-amber-300">
+            <svg
+              viewBox="0 0 24 24"
+              fill="currentColor"
+              className="h-3.5 w-3.5"
+              aria-hidden="true"
+            >
+              <path d="M16.5 3.75V6l1.5 2.25v1.5h-4.5v6.75L12 19.5l-1.5-3V9.75H6v-1.5L7.5 6V3.75h9Z" />
+            </svg>
+            Закреплено
+          </p>
+          {pinnedItems.map((item) => (
+            <NoteCard
+              key={item.note.id}
+              item={item}
+              selectedTags={selectedTags}
+              onOpenNote={onOpenNote}
+              onOpenPhoto={onOpenPhoto}
+              onTogglePin={onTogglePin}
+              onSelectTag={onSelectTag}
+              onDelete={onDeleteNote}
+            />
+          ))}
+        </div>
+      ) : null}
+
+      {pinnedItems.length > 0 && regularItems.length > 0 ? (
+        <div
+          role="separator"
+          className="my-1 border-t border-slate-200/80 dark:border-slate-800"
+        />
+      ) : null}
+
+      {regularItems.map((item) => (
         <NoteCard
           key={item.note.id}
           item={item}
+          selectedTags={selectedTags}
           onOpenNote={onOpenNote}
           onOpenPhoto={onOpenPhoto}
+          onTogglePin={onTogglePin}
+          onSelectTag={onSelectTag}
           onDelete={onDeleteNote}
         />
       ))}

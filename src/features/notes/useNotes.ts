@@ -1,14 +1,37 @@
+import { useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { getActiveNotesWithAttachments } from '../../db/notesRepository';
+import {
+  collectTagsByFrequency,
+  filterNoteItems,
+  type NotesFilterOptions,
+} from '../../utils/filterNotes';
 
-export function useNotes(searchQuery: string) {
-  const items = useLiveQuery(
-    () => getActiveNotesWithAttachments(searchQuery),
-    [searchQuery],
-  );
+export function useNotes(filterOptions: NotesFilterOptions) {
+  const allItems = useLiveQuery(() => getActiveNotesWithAttachments(), []);
+
+  const availableTags = useMemo(() => {
+    if (!allItems) {
+      return [];
+    }
+    return collectTagsByFrequency(allItems.map((item) => item.note));
+  }, [allItems]);
+
+  const items = useMemo(() => {
+    if (!allItems) {
+      return [];
+    }
+    return filterNoteItems(allItems, filterOptions);
+  }, [
+    allItems,
+    filterOptions.searchQuery,
+    filterOptions.typeFilter,
+    filterOptions.selectedTags,
+  ]);
 
   return {
-    items: items ?? [],
-    isLoading: items === undefined,
+    items,
+    availableTags,
+    isLoading: allItems === undefined,
   };
 }

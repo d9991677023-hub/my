@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
 import { createPhotoNote } from '../../db/notesRepository';
+import {
+  computeNoteTags,
+  type AutoTagSettings,
+} from '../../utils/autoTagger';
 import { formatBytes } from '../../utils/diagnostics';
 import {
   compressImageFile,
@@ -9,15 +13,21 @@ import { useObjectUrl } from '../../utils/useObjectUrl';
 
 interface PhotoPreviewSheetProps {
   file: File | null;
+  autoTagSettings: AutoTagSettings;
   onClose: () => void;
 }
 
 interface PhotoPreviewBodyProps {
   file: File;
+  autoTagSettings: AutoTagSettings;
   onClose: () => void;
 }
 
-function PhotoPreviewBody({ file, onClose }: PhotoPreviewBodyProps) {
+function PhotoPreviewBody({
+  file,
+  autoTagSettings,
+  onClose,
+}: PhotoPreviewBodyProps) {
   const [compressed, setCompressed] = useState<CompressedImageResult | null>(
     null,
   );
@@ -71,8 +81,15 @@ function PhotoPreviewBody({ file, onClose }: PhotoPreviewBodyProps) {
 
     setSaving(true);
     try {
+      const trimmedCaption = caption.trim();
+      const tags = computeNoteTags({
+        type: 'photo',
+        content: trimmedCaption,
+        settings: autoTagSettings,
+      });
       await createPhotoNote({
-        content: caption.trim(),
+        content: trimmedCaption,
+        tags,
         blob: compressed.blob,
         thumbnailBlob: compressed.thumbnailBlob,
         mimeType: compressed.mimeType,
@@ -184,7 +201,11 @@ function PhotoPreviewBody({ file, onClose }: PhotoPreviewBodyProps) {
   );
 }
 
-export function PhotoPreviewSheet({ file, onClose }: PhotoPreviewSheetProps) {
+export function PhotoPreviewSheet({
+  file,
+  autoTagSettings,
+  onClose,
+}: PhotoPreviewSheetProps) {
   if (!file) {
     return null;
   }
@@ -193,6 +214,7 @@ export function PhotoPreviewSheet({ file, onClose }: PhotoPreviewSheetProps) {
     <PhotoPreviewBody
       key={`${file.name}-${file.size}-${file.lastModified}`}
       file={file}
+      autoTagSettings={autoTagSettings}
       onClose={onClose}
     />
   );

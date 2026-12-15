@@ -5,28 +5,45 @@ import {
   generateId,
   updateNote,
 } from '../../db/notesRepository';
-import type { Note } from '../../types/note';
+import type { Note, NoteType } from '../../types/note';
+import {
+  computeNoteTagDetails,
+  type AutoTagSettings,
+} from '../../utils/autoTagger';
 import { formatNoteDate } from '../../utils/formatDate';
 
 interface NoteEditorSheetProps {
   open: boolean;
   note: Note | null;
+  autoTagSettings: AutoTagSettings;
   onClose: () => void;
   onDelete: (id: string) => Promise<void> | void;
 }
 
 interface NoteEditorBodyProps {
   note: Note | null;
+  autoTagSettings: AutoTagSettings;
   onClose: () => void;
   onDelete: (id: string) => Promise<void> | void;
 }
 
 const AUTOSAVE_DEBOUNCE_MS = 300;
 
-function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
-  const allowsEmptyContent = note?.type === 'photo' || note?.type === 'voice';
+function NoteEditorBody({
+  note,
+  autoTagSettings,
+  onClose,
+  onDelete,
+}: NoteEditorBodyProps) {
+  const noteType: NoteType = note?.type ?? 'text';
+  const allowsEmptyContent = noteType === 'photo' || noteType === 'voice';
   const initialContent = note?.content ?? '';
+  const initialPinned = note?.pinned ?? false;
+  const initialDismissed = note?.dismissedTags ?? [];
+
   const [text, setText] = useState<string>(initialContent);
+  const [pinned, setPinned] = useState<boolean>(initialPinned);
+  const [dismissedTags, setDismissedTags] = useState<string[]>(initialDismissed);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>(
     note ? 'saved' : 'idle',
   );
@@ -35,8 +52,19 @@ function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const noteIdRef = useRef<string | null>(note?.id ?? null);
   const createdInSessionRef = useRef<boolean>(false);
-  const lastSavedContentRef = useRef<string>(initialContent);
+  const lastSavedSignatureRef = useRef<string>(
+    note
+      ? JSON.stringify({
+          content: initialContent,
+          pinned: initialPinned,
+          tags: note.tags,
+          dismissedTags: initialDismissed,
+        })
+      : '',
+  );
   const latestTextRef = useRef<string>(initialContent);
+  const pinnedRef = useRef<boolean>(initialPinned);
+  const dismissedTagsRef = useRef<string[]>(initialDismissed);
   const debounceTimerRef = useRef<number | null>(null);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const isDeletingRef = useRef<boolean>(false);
@@ -57,8 +85,13 @@ function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
     }
   }, []);
 
-  const persistText = useCallback(
-    (nextText: string, isClosing: boolean) => {
+  const persistState = useCallback(
+    (
+      nextText: string,
+      nextPinned: boolean,
+      nextDismissed: string[],
+      isClosing: boolean,
+    ) => {
       if (isDeletingRef.current) {
         return saveQueueRef.current;
       }
@@ -70,7 +103,7 @@ function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
           const idToRemove = noteIdRef.current;
           noteIdRef.current = null;
           createdInSessionRef.current = false;
-          lastSavedContentRef.current = '';
+          lastSavedSignatureRef.current = '';
           if (mountedRef.current) {
             setCanDelete(false);
           }
@@ -81,7 +114,22 @@ function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
         return saveQueueRef.current;
       }
 
-      if (nextText === lastSavedContentRef.current) {
+      const valueToStore = allowsEmptyContent ? nextText.trim() : nextText;
+      const computed = computeNoteTagDetails({
+        type: noteType,
+        content: valueToStore,
+        settings: autoTagSettings,
+        dismissedTags: nextDismissed,
+      });
+
+      const signature = JSON.stringify({
+        content: valueToStore,
+        pinned: nextPinned,
+        tags: computed.tags,
+        dismissedTags: nextDismissed,
+      });
+
+      if (signature === lastSavedSignatureRef.current) {
         return saveQueueRef.current;
       }
 
@@ -89,7 +137,7 @@ function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
         const newId = generateId();
         noteIdRef.current = newId;
         createdInSessionRef.current = true;
-        lastSavedContentRef.current = nextText;
+        lastSavedSignatureRef.current = signature;
         if (mountedRef.current) {
           setCanDelete(true);
           setSaveStatus('saving');
@@ -97,7 +145,14 @@ function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
 
         saveQueueRef.current = saveQueueRef.current
           .then(async () => {
-            await createNote({ id: newId, content: nextText });
+            await createNote({
+              id: newId,
+              type: noteType,
+              content: valueToStore,
+              tags: computed.tags,
+              dismissedTags: nextDismissed,
+              pinned: nextPinned,
+            });
             if (mountedRef.current && !isDeletingRef.current) {
               setSaveStatus('saved');
             }
@@ -112,15 +167,19 @@ function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
       }
 
       const targetId = noteIdRef.current;
-      const valueToStore = allowsEmptyContent ? nextText.trim() : nextText;
-      lastSavedContentRef.current = nextText;
+      lastSavedSignatureRef.current = signature;
       if (mountedRef.current) {
         setSaveStatus('saving');
       }
 
       saveQueueRef.current = saveQueueRef.current
         .then(async () => {
-          await updateNote(targetId, { content: valueToStore });
+          await updateNote(targetId, {
+            content: valueToStore,
+            tags: computed.tags,
+            dismissedTags: nextDismissed,
+            pinned: nextPinned,
+          });
           if (mountedRef.current && !isDeletingRef.current) {
             setSaveStatus('saved');
           }
@@ -133,15 +192,20 @@ function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
 
       return saveQueueRef.current;
     },
-    [allowsEmptyContent],
+    [allowsEmptyContent, autoTagSettings, noteType],
   );
 
   const flushSave = useCallback(
     async (isClosing: boolean) => {
       clearDebounce();
-      await persistText(latestTextRef.current, isClosing);
+      await persistState(
+        latestTextRef.current,
+        pinnedRef.current,
+        dismissedTagsRef.current,
+        isClosing,
+      );
     },
-    [clearDebounce, persistText],
+    [clearDebounce, persistState],
   );
 
   const handleClose = useCallback(() => {
@@ -208,22 +272,69 @@ function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
     };
   }, [clearDebounce, flushSave, handleClose]);
 
+  const scheduleDebouncedPersist = useCallback(
+    (nextText: string, nextPinned: boolean, nextDismissed: string[]) => {
+      clearDebounce();
+      debounceTimerRef.current = window.setTimeout(() => {
+        debounceTimerRef.current = null;
+        void persistState(nextText, nextPinned, nextDismissed, false);
+      }, AUTOSAVE_DEBOUNCE_MS);
+    },
+    [clearDebounce, persistState],
+  );
+
   const handleChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
     const nextText = event.target.value;
     latestTextRef.current = nextText;
     setText(nextText);
-    if (nextText === lastSavedContentRef.current && noteIdRef.current) {
-      setSaveStatus('saved');
-    } else {
-      setSaveStatus('idle');
-    }
-    clearDebounce();
-
-    debounceTimerRef.current = window.setTimeout(() => {
-      debounceTimerRef.current = null;
-      void persistText(nextText, false);
-    }, AUTOSAVE_DEBOUNCE_MS);
+    setSaveStatus('idle');
+    scheduleDebouncedPersist(
+      nextText,
+      pinnedRef.current,
+      dismissedTagsRef.current,
+    );
   };
+
+  const handleTogglePin = () => {
+    const nextPinned = !pinnedRef.current;
+    pinnedRef.current = nextPinned;
+    setPinned(nextPinned);
+    if (noteIdRef.current) {
+      clearDebounce();
+      void persistState(
+        latestTextRef.current,
+        nextPinned,
+        dismissedTagsRef.current,
+        false,
+      );
+    }
+  };
+
+  const handleDismissAutoTag = (tag: string) => {
+    if (dismissedTagsRef.current.includes(tag)) {
+      return;
+    }
+    const nextDismissed = [...dismissedTagsRef.current, tag];
+    dismissedTagsRef.current = nextDismissed;
+    setDismissedTags(nextDismissed);
+    if (noteIdRef.current) {
+      clearDebounce();
+      void persistState(
+        latestTextRef.current,
+        pinnedRef.current,
+        nextDismissed,
+        false,
+      );
+    }
+  };
+
+  const tagDetails = computeNoteTagDetails({
+    type: noteType,
+    content: allowsEmptyContent ? text.trim() : text,
+    settings: autoTagSettings,
+    dismissedTags,
+  });
+  const autoTagSet = new Set(tagDetails.autoTags);
 
   const statusText =
     saveStatus === 'saving'
@@ -235,9 +346,9 @@ function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
           : 'Пустая заметка не сохраняется';
 
   const placeholder =
-    note?.type === 'photo'
+    noteType === 'photo'
       ? 'Подпись к фото…'
-      : note?.type === 'voice'
+      : noteType === 'voice'
         ? 'Текстовая пометка (или диктовка с клавиатуры)…'
         : 'Начните писать заметку…';
 
@@ -267,6 +378,34 @@ function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleTogglePin}
+              aria-pressed={pinned}
+              aria-label={pinned ? 'Открепить заметку' : 'Закрепить заметку'}
+              title={pinned ? 'Открепить' : 'Закрепить'}
+              className={`inline-flex h-11 w-11 items-center justify-center rounded-xl transition active:scale-95 ${
+                pinned
+                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                  : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+              }`}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill={pinned ? 'currentColor' : 'none'}
+                stroke="currentColor"
+                strokeWidth={1.8}
+                className="h-5 w-5"
+                aria-hidden="true"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M16.5 3.75V6l1.5 2.25v1.5h-4.5v6.75L12 19.5l-1.5-3V9.75H6v-1.5L7.5 6V3.75h9Z"
+                />
+              </svg>
+            </button>
+
             {canDelete ? (
               <button
                 type="button"
@@ -301,6 +440,39 @@ function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
           </div>
         </header>
 
+        {tagDetails.tags.length > 0 ? (
+          <div
+            aria-label="Теги заметки"
+            className="flex shrink-0 flex-wrap gap-1.5 border-b border-slate-200/70 bg-slate-50/70 px-4 py-2 dark:border-slate-800 dark:bg-slate-950/50"
+          >
+            {tagDetails.tags.map((tag) => {
+              const isAuto = autoTagSet.has(tag);
+              return (
+                <span
+                  key={tag}
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                    isAuto
+                      ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                      : 'bg-slate-200/80 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                  }`}
+                >
+                  <span>#{tag}</span>
+                  {isAuto ? (
+                    <button
+                      type="button"
+                      onClick={() => handleDismissAutoTag(tag)}
+                      aria-label={`Удалить тег #${tag}`}
+                      className="-mr-1 inline-flex h-4 w-4 items-center justify-center rounded-full text-sky-700/80 transition hover:bg-sky-500/20 hover:text-sky-900 dark:text-sky-300/80 dark:hover:text-white"
+                    >
+                      ×
+                    </button>
+                  ) : null}
+                </span>
+              );
+            })}
+          </div>
+        ) : null}
+
         <div className="flex flex-1 flex-col p-4 pb-[max(env(safe-area-inset-bottom),1rem)]">
           <label htmlFor="note-editor-textarea" className="sr-only">
             Текст заметки
@@ -323,6 +495,7 @@ function NoteEditorBody({ note, onClose, onDelete }: NoteEditorBodyProps) {
 export function NoteEditorSheet({
   open,
   note,
+  autoTagSettings,
   onClose,
   onDelete,
 }: NoteEditorSheetProps) {
@@ -334,6 +507,7 @@ export function NoteEditorSheet({
     <NoteEditorBody
       key={note?.id ?? 'new'}
       note={note}
+      autoTagSettings={autoTagSettings}
       onClose={onClose}
       onDelete={onDelete}
     />

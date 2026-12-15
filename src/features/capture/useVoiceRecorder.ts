@@ -6,6 +6,10 @@ import {
   selectSupportedAudioMimeType,
   stopMediaStream,
 } from '../../utils/audioRecorder';
+import {
+  computeNoteTags,
+  type AutoTagSettings,
+} from '../../utils/autoTagger';
 
 export type VoiceRecorderStatus =
   | 'idle'
@@ -14,7 +18,7 @@ export type VoiceRecorderStatus =
   | 'saving'
   | 'error';
 
-export function useVoiceRecorder() {
+export function useVoiceRecorder(autoTagSettings: AutoTagSettings) {
   const [status, setStatus] = useState<VoiceRecorderStatus>('idle');
   const [elapsedSec, setElapsedSec] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -190,8 +194,15 @@ export function useVoiceRecorder() {
       }
 
       try {
+        const trimmedCaption = caption.trim();
+        const tags = computeNoteTags({
+          type: 'voice',
+          content: trimmedCaption,
+          settings: autoTagSettings,
+        });
         await createVoiceNote({
-          content: caption.trim(),
+          content: trimmedCaption,
+          tags,
           blob,
           mimeType: blob.type || finalMimeType,
           durationSec,
@@ -208,7 +219,7 @@ export function useVoiceRecorder() {
         }
       }
     },
-    [clearTimer, status],
+    [autoTagSettings, clearTimer, status],
   );
 
   return {

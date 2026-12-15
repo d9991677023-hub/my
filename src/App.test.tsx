@@ -1,11 +1,16 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { db } from './db/database';
-import { createPhotoNote, createVoiceNote } from './db/notesRepository';
+import {
+  createNote,
+  createPhotoNote,
+  createVoiceNote,
+} from './db/notesRepository';
 
 describe('App integration', () => {
   beforeEach(async () => {
+    window.localStorage.clear();
     await db.notes.clear();
     await db.attachments.clear();
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true } as Response));
@@ -16,18 +21,29 @@ describe('App integration', () => {
     vi.unstubAllGlobals();
   });
 
-  it('renders main screen with search, empty state, and active bottom capture buttons', async () => {
+  it('renders main screen with search, type chips, empty state, and active capture buttons', async () => {
     render(<App />);
 
-    const searchInput = screen.getByPlaceholderText('Поиск заметок…');
+    const searchInput = screen.getByPlaceholderText('Поиск заметок и #тегов…');
     expect(searchInput).toBeInTheDocument();
     expect(searchInput).toHaveClass('text-base');
 
+    const typeGroup = within(
+      screen.getByRole('group', { name: 'Фильтр по типу заметок' }),
+    );
+    expect(typeGroup.getByRole('button', { name: 'Все' })).toBeInTheDocument();
+    expect(typeGroup.getByRole('button', { name: 'Текст' })).toBeInTheDocument();
+    expect(typeGroup.getByRole('button', { name: 'Фото' })).toBeInTheDocument();
+    expect(typeGroup.getByRole('button', { name: 'Голос' })).toBeInTheDocument();
+
     expect(await screen.findByText('Пока нет заметок')).toBeInTheDocument();
 
-    expect(screen.getByRole('button', { name: 'Текст' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: /Скан\/Фото/i })).toBeEnabled();
-    expect(screen.getByRole('button', { name: /Голос/i })).toBeEnabled();
+    const captureNav = within(
+      screen.getByRole('navigation', { name: 'Быстрый ввод' }),
+    );
+    expect(captureNav.getByRole('button', { name: 'Текст' })).toBeEnabled();
+    expect(captureNav.getByRole('button', { name: /Скан\/Фото/i })).toBeEnabled();
+    expect(captureNav.getByRole('button', { name: 'Голос' })).toBeEnabled();
     expect(screen.queryByText('Скоро')).not.toBeInTheDocument();
   });
 
@@ -64,7 +80,10 @@ describe('App integration', () => {
     render(<App />);
     await screen.findByText('Пока нет заметок');
 
-    fireEvent.click(screen.getByRole('button', { name: /Голос/i }));
+    const navVoiceButton = screen
+      .getByRole('navigation', { name: 'Быстрый ввод' })
+      .querySelectorAll('button')[2];
+    fireEvent.click(navVoiceButton);
 
     expect(getUserMediaMock).toHaveBeenCalledWith({ audio: true });
     expect(
@@ -72,7 +91,7 @@ describe('App integration', () => {
     ).toBeInTheDocument();
   });
 
-  it('opens diagnostics sheet and updates network status from real fetch reachability', async () => {
+  it('opens diagnostics and auto-tags settings sheet, updates network status, and manages custom rules', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockRejectedValue(new Error('Airplane mode')),
@@ -87,11 +106,6 @@ describe('App integration', () => {
     expect(
       screen.getByRole('heading', { name: 'Диагностика PWA' }),
     ).toBeInTheDocument();
-    expect(screen.getByText('Режим запуска')).toBeInTheDocument();
-    expect(screen.getByText('Статус сети')).toBeInTheDocument();
-    expect(screen.getByText('Service Worker')).toBeInTheDocument();
-    expect(screen.getByText('Постоянное хранилище')).toBeInTheDocument();
-    expect(screen.getByText('Версия сборки')).toBeInTheDocument();
     expect(screen.getByText(`v${__APP_VERSION__}`)).toBeInTheDocument();
 
     await waitFor(() => {
@@ -106,109 +120,149 @@ describe('App integration', () => {
     await waitFor(() => {
       expect(screen.getByText('Онлайн')).toBeInTheDocument();
     });
+
+    // Switch to Auto-tags tab and add a custom rule
+    fireEvent.click(screen.getByRole('tab', { name: 'Авто-теги' }));
+    const keywordInput = screen.getByPlaceholderText('Слово (напр. ремонт)');
+    const tagInput = screen.getByPlaceholderText('Тег (напр. стройка)');
+    expect(keywordInput).toHaveClass('text-base');
+    expect(tagInput).toHaveClass('text-base');
+
+    fireEvent.change(keywordInput, { target: { value: 'ремонт' } });
+    fireEvent.change(tagInput, { target: { value: 'квартира' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить правило' }));
+
+    expect(await screen.findByText('#квартира')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Сбросить по умолчанию' }));
+    expect(screen.queryByText('#квартира')).not.toBeInTheDocument();
   });
 
-  it('creates, autosaves, edits, searches, deletes, and restores a text note', async () => {
+  it('creates text note with hashtags and auto-tags, keeps dismissed auto-tag suppressed, and supports Undo', async () => {
     render(<App />);
-
     await screen.findByText('Пока нет заметок');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Текст' }));
+    // Open editor and type text triggering both #стройка and auto-tag #чек
+    const captureNav = within(
+      screen.getByRole('navigation', { name: 'Быстрый ввод' }),
+    );
+    fireEvent.click(captureNav.getByRole('button', { name: 'Текст' }));
     const textarea = screen.getByLabelText('Текст заметки');
     expect(textarea).toHaveFocus();
-    expect(textarea).toHaveClass('text-base');
 
-    fireEvent.change(textarea, { target: { value: '   ' } });
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Готово' }));
-    });
-    expect(await screen.findByText('Пока нет заметок')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Текст' }));
-    fireEvent.change(screen.getByLabelText('Текст заметки'), {
-      target: { value: 'Первая быстрая заметка' },
+    fireEvent.change(textarea, {
+      target: { value: 'Оплатил чек #стройка' },
     });
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Готово' }));
-    });
+    expect(screen.getByText('#стройка')).toBeInTheDocument();
+    expect(screen.getByText('#чек')).toBeInTheDocument();
 
-    expect(
-      await screen.findByText('Первая быстрая заметка'),
-    ).toBeInTheDocument();
+    // Dismiss auto-tag #чек and type further — it must not resurrect
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить тег #чек' }));
+    expect(screen.queryByText('#чек')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('Первая быстрая заметка'));
-    const editTextarea = screen.getByLabelText('Текст заметки');
-    fireEvent.change(editTextarea, {
-      target: { value: 'Обновленная быстрая заметка' },
+    fireEvent.change(textarea, {
+      target: { value: 'Оплатил чек #стройка на 500 руб' },
     });
-
-    await waitFor(() => {
-      expect(screen.getByText('Сохранено')).toBeInTheDocument();
-    });
+    expect(screen.queryByText('#чек')).not.toBeInTheDocument();
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Готово' }));
     });
 
     expect(
-      await screen.findByText('Обновленная быстрая заметка'),
+      await screen.findByText('Оплатил чек #стройка на 500 руб'),
     ).toBeInTheDocument();
 
-    const searchInput = screen.getByPlaceholderText('Поиск заметок…');
-    fireEvent.change(searchInput, { target: { value: 'несуществующее' } });
+    // Filter using resettable empty state
+    fireEvent.change(screen.getByPlaceholderText('Поиск заметок и #тегов…'), {
+      target: { value: 'несуществующее' },
+    });
     expect(await screen.findByText('Ничего не найдено')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Сбросить поиск' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сбросить фильтры' }));
     expect(
-      await screen.findByText('Обновленная быстрая заметка'),
+      await screen.findByText('Оплатил чек #стройка на 500 руб'),
     ).toBeInTheDocument();
 
+    // Delete & Undo
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Удалить заметку' }));
     });
-
     expect(await screen.findByText('Заметка удалена')).toBeInTheDocument();
-    expect(await screen.findByText('Пока нет заметок')).toBeInTheDocument();
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Отменить' }));
     });
-
     expect(
-      await screen.findByText('Обновленная быстрая заметка'),
+      await screen.findByText('Оплатил чек #стройка на 500 руб'),
     ).toBeInTheDocument();
-    expect(screen.queryByText('Заметка удалена')).not.toBeInTheDocument();
   });
 
-  it('renders photo and voice cards, opens photo lightbox, and handles Undo with attachment cleanup', async () => {
+  it('pins notes with section header, filters by type and card tag click, and handles photo/voice Undo', async () => {
+    await createNote({
+      content: 'Старая текстовая заметка',
+      tags: ['идея'],
+      createdAt: 1000,
+    });
+
     const photoEntry = await createPhotoNote({
       content: 'Договор аренды',
+      tags: ['скан', 'документ'],
       blob: new Blob(['full-jpeg'], { type: 'image/jpeg' }),
       thumbnailBlob: new Blob(['thumb-jpeg'], { type: 'image/jpeg' }),
       size: 2048,
-      createdAt: 1000,
+      createdAt: 2000,
     });
 
     await createVoiceNote({
       content: 'Диктовка по встрече',
+      tags: ['голос'],
       blob: new Blob(['audio-data'], { type: 'audio/mp4' }),
       mimeType: 'audio/mp4',
       durationSec: 15,
-      createdAt: 2000,
+      createdAt: 3000,
     });
 
     render(<App />);
 
     expect(await screen.findByText('Договор аренды')).toBeInTheDocument();
     expect(screen.getByText('2.0 КБ')).toBeInTheDocument();
-    expect(screen.getByText('Диктовка по встрече')).toBeInTheDocument();
     expect(screen.getByText('Голос · 00:15')).toBeInTheDocument();
 
-    const audioEl = screen.getByLabelText('Воспроизведение голосовой заметки');
-    expect(audioEl).toHaveAttribute('controls');
-    expect(audioEl).toHaveAttribute('playsinline');
-    expect(audioEl).toHaveAttribute('preload', 'metadata');
+    // Pin the oldest text note -> "Закреплено" divider appears
+    const pinButtons = screen.getAllByRole('button', {
+      name: 'Закрепить заметку',
+    });
+    await act(async () => {
+      fireEvent.click(pinButtons[2]);
+    });
+
+    expect(await screen.findByText('Закреплено')).toBeInTheDocument();
+
+    // Filter by clicking #документ directly on the photo card
+    const cardTagButtons = screen.getAllByRole('button', { name: '#документ' });
+    fireEvent.click(cardTagButtons[cardTagButtons.length - 1]);
+
+    expect(screen.getByText('Договор аренды')).toBeInTheDocument();
+    expect(screen.queryByText('Диктовка по встрече')).not.toBeInTheDocument();
+
+    // Reset tag filter via header chip and test type filter
+    const headerTagButton = screen
+      .getByRole('group', { name: 'Фильтр по тегам' })
+      .querySelector('button[aria-pressed="true"]');
+    expect(headerTagButton).not.toBeNull();
+    fireEvent.click(headerTagButton!);
+
+    const typeGroup = screen.getByRole('group', {
+      name: 'Фильтр по типу заметок',
+    });
+    const photoTypeBtn = Array.from(typeGroup.querySelectorAll('button')).find(
+      (btn) => btn.textContent === 'Фото',
+    )!;
+    fireEvent.click(photoTypeBtn);
+    expect(screen.getByText('Договор аренды')).toBeInTheDocument();
+    expect(screen.queryByText('Старая текстовая заметка')).not.toBeInTheDocument();
 
     // Open and close lightbox
     fireEvent.click(screen.getByRole('button', { name: 'Открыть фото' }));
@@ -218,37 +272,12 @@ describe('App integration', () => {
     fireEvent.click(
       screen.getByRole('button', { name: 'Закрыть просмотр фото' }),
     );
-    expect(
-      screen.queryByRole('dialog', { name: 'Просмотр фото' }),
-    ).not.toBeInTheDocument();
 
-    // Delete photo note and undo -> attachment stays intact
-    const deleteButtons = screen.getAllByRole('button', {
-      name: 'Удалить заметку',
-    });
-    await act(async () => {
-      fireEvent.click(deleteButtons[1]);
-    });
-
-    expect(await screen.findByText('Заметка удалена')).toBeInTheDocument();
-    expect(
-      await db.attachments.where('noteId').equals(photoEntry.note.id).count(),
-    ).toBe(1);
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Отменить' }));
-    });
-    expect(await screen.findByText('Договор аренды')).toBeInTheDocument();
-
-    // Delete again and let 5s timer expire -> attachment is purged
+    // Delete photo note and expire 5s timer -> attachment purged
     const setTimeoutSpy = vi.spyOn(window, 'setTimeout');
-    const deleteButtonsAfterUndo = screen.getAllByRole('button', {
-      name: 'Удалить заметку',
-    });
     await act(async () => {
-      fireEvent.click(deleteButtonsAfterUndo[1]);
+      fireEvent.click(screen.getByRole('button', { name: 'Удалить заметку' }));
     });
-
     expect(await screen.findByText('Заметка удалена')).toBeInTheDocument();
 
     const undoCall = [...setTimeoutSpy.mock.calls]

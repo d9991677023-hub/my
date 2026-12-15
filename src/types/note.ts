@@ -5,6 +5,7 @@ export interface Note {
   type: NoteType;
   content: string;
   tags: string[];
+  dismissedTags?: string[];
   pinned: boolean;
   createdAt: number;
   updatedAt: number;
@@ -32,6 +33,7 @@ export interface CreateNoteInput {
   type?: NoteType;
   content: string;
   tags?: string[];
+  dismissedTags?: string[];
   pinned?: boolean;
   createdAt?: number;
   updatedAt?: number;
@@ -45,6 +47,7 @@ export interface CreatePhotoNoteInput {
   mimeType?: string;
   size?: number;
   tags?: string[];
+  dismissedTags?: string[];
   pinned?: boolean;
   createdAt?: number;
 }
@@ -56,10 +59,14 @@ export interface CreateVoiceNoteInput {
   durationSec?: number;
   size?: number;
   tags?: string[];
+  dismissedTags?: string[];
   pinned?: boolean;
   createdAt?: number;
 }
 
 export type UpdateNotePatch = Partial<
-  Pick<Note, 'content' | 'tags' | 'pinned' | 'archived' | 'type' | 'updatedAt'>
+  Pick<
+    Note,
+    'content' | 'tags' | 'dismissedTags' | 'pinned' | 'archived' | 'type' | 'updatedAt'
+  >
 >;
